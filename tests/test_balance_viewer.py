@@ -10,6 +10,15 @@ viewer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(viewer)
 
 ROW = "ms=1000 pitch=2 set=0 rate=3 wl=1 wr=2 u=0.5 lean=0 A=1 T=0 F=0 kp=8.8 ki=0 kd=0.29"
+MOTOR_CFG = (
+    "MOTOR_CFG mode=voltage current_sense=0 bus_v=12.00 uq_max_v=3.00 "
+    "driver_max_v=6.00 poles=7 align_v=2.00 filter_ms=20.0 "
+    "motor_kp=0.031 motor_ki=0.043 test_max_v=0.50 test_ref=10.0 "
+    "speed_kp=0.31 speed_ki=0.20 lean_deg=1.00"
+)
+SPLIT_MOTOR_CFG = MOTOR_CFG + " right_motor_kp=0.023 right_motor_ki=0.043"
+EDITABLE_MOTOR_CFG = SPLIT_MOTOR_CFG + " motor_pi_edit=1"
+
 
 
 class BalanceViewerTest(unittest.TestCase):
@@ -23,6 +32,27 @@ class BalanceViewerTest(unittest.TestCase):
         self.assertNotIn("guard", sample)
         self.assertEqual(viewer.parse_sample(ROW + " guard=1")["guard"], 1)
         self.assertIsNone(viewer.parse_sample(ROW + " guard=2"))
+
+    def test_motor_protocol(self):
+        config = viewer.parse_motor_config(MOTOR_CFG)
+        self.assertEqual(config["uq_max_v"], 3.0)
+        self.assertEqual(config["poles"], 7)
+        self.assertEqual(config["current_sense"], 0)
+        self.assertEqual(config["right_motor_kp"], config["motor_kp"])
+        self.assertEqual(config["right_motor_ki"], config["motor_ki"])
+        split = viewer.parse_motor_config(SPLIT_MOTOR_CFG)
+        self.assertEqual((split["motor_kp"], split["motor_ki"]), (0.031, 0.043))
+        self.assertEqual((split["right_motor_kp"], split["right_motor_ki"]), (0.023, 0.043))
+        self.assertFalse(split["motor_pi_edit"])
+        self.assertTrue(viewer.parse_motor_config(EDITABLE_MOTOR_CFG)["motor_pi_edit"])
+        self.assertIsNone(viewer.parse_motor_config(MOTOR_CFG + " right_motor_kp=0.023"))
+        self.assertIsNone(viewer.parse_motor_config(SPLIT_MOTOR_CFG.replace("right_motor_ki=0.043", "right_motor_ki=nan")))
+        self.assertIsNone(viewer.parse_motor_config(MOTOR_CFG.replace("bus_v=12.00", "bus_v=nan")))
+        self.assertIsNone(viewer.parse_motor_config("MOTOR_CFG mode=voltage"))
+        self.assertIsNone(viewer.parse_motor_config(ROW))
+        self.assertEqual(viewer.parse_sample(ROW + " speed_ref=-10 test_u=-0.34")["test_u"], -0.34)
+        self.assertNotIn("speed_ref", viewer.parse_sample(ROW))
+        self.assertNotIn("test_u", viewer.parse_sample(ROW + " test_u=nan"))
 
     def test_window_plots_and_sends_stop_on_close(self):
         import matplotlib
@@ -93,6 +123,55 @@ class BalanceViewerTest(unittest.TestCase):
             connection.data = (recovered + "\n" + idle + "\n").encode()
             fig._balance_animation._func(0)
             self.assertEqual(fig.texts[1].get_text(), recovered)
+            warning = "WARNING: MPU6050 DATA_RANGE: pitch-plane acceleration too low"
+            connection.data = (warning + "\n" + ROW + "\n").encode()
+            fig._balance_animation._func(0)
+            self.assertEqual(fig.texts[1].get_text(), warning)
+            self.assertIn("A=1 T=0 F=0", fig.texts[0].get_text())
+            connection.data = (SPLIT_MOTOR_CFG + "\n" + idle + "\n").encode()
+            fig._balance_animation._func(0)
+            self.assertTrue(any("12.00 V configured" in text.get_text() for text in fig.texts))
+            self.assertTrue(any("L 0.031/0.043" in text.get_text() and
+                                "R 0.023/0.043" in text.get_text() for text in fig.texts))
+            buttons = {button.label.get_text(): button for button in fig._balance_buttons}
+            buttons["Apply R"]._observers.process("clicked", None)
+            self.assertIn("Update firmware", fig.texts[1].get_text())
+            connection.data = (EDITABLE_MOTOR_CFG + "\n" + idle + "\n").encode()
+            fig._balance_animation._func(0)
+            right_kp, right_ki = fig._wheel_pi_fields["R"]
+            self.assertEqual((right_kp.text, right_ki.text), ("0.023", "0.043"))
+            right_kp.set_val("nan")
+            sent = list(connection.sent)
+            buttons["Apply R"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent, sent)
+            right_kp.set_val("0.029")
+            right_ki.set_val("0.039")
+            buttons["Apply R"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"@> 0.029 0.039\n")
+            updated = EDITABLE_MOTOR_CFG.replace("right_motor_kp=0.023 right_motor_ki=0.043",
+                                                 "right_motor_kp=0.029 right_motor_ki=0.039")
+            connection.data = (updated + "\n" + idle + "\n").encode()
+            fig._balance_animation._func(0)
+            self.assertTrue(any("R 0.029/0.039" in text.get_text() for text in fig.texts))
+            buttons["TRIM +"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"+")
+            buttons["TRIM -"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"-")
+            buttons["MOTOR M"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"M")
+            buttons["R SPEED -"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"n")
+            frame = idle.replace("T=0", "T=2").replace("set=0", "set=0.10") + " speed_ref=-10 test_u=-0.50"
+            connection.data = (frame + "\n").encode()
+            fig._balance_animation._func(0)
+            self.assertIn(-0.5, fig.axes[2].lines[-1].get_ydata())
+            self.assertIn(-10.0, fig.axes[3].lines[-1].get_ydata())
+            self.assertTrue(any("at limit" in text.get_text() for text in fig.texts))
+            self.assertIn("Trim +0.10 deg", fig.texts[0].get_text())
+            buttons["TRIM +"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"n")
+            buttons["Apply R"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"n")
             fig._balance_animation._draw_was_started = True
 
         with patch("sys.argv", ["balance_viewer.py", "--port", "COM10"]), \
@@ -133,7 +212,7 @@ class BalanceViewerTest(unittest.TestCase):
             fig = plt.gcf()
             connection.frame(1000, 0)
             fig._balance_animation._func(0)
-            fig._balance_buttons[-1]._observers.process("clicked", None)
+            next(button for button in fig._balance_buttons if button.label.get_text() == "AUTO PID")._observers.process("clicked", None)
             self.assertEqual(connection.sent, [b"H"])
             connection.frame(1050, 1)
             fig._balance_animation._func(0)

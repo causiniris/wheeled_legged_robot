@@ -1,0 +1,112 @@
+<mujoco model="wheel_legged_robot">
+  <compiler angle="radian"/>
+  <option timestep="0.001" integrator="implicitfast" gravity="0 0 -9.81"/>
+  <default>
+    <geom friction="0.6 0.005 0.0001" condim="3" contype="2" conaffinity="1"/>
+  </default>
+  <visual>
+    <global offwidth="960" offheight="600"/>
+    <headlight ambient="0.48 0.48 0.48" diffuse="0.44 0.44 0.44"/>
+    <rgba haze="0.24 0.30 0.37 1"/>
+  </visual>
+  <asset>
+    <texture name="tiles" type="2d" builtin="checker" width="256" height="256"
+             rgb1="0.20 0.25 0.30" rgb2="0.27 0.32 0.38"/>
+    <material name="floor" texture="tiles" texrepeat="6 6" texuniform="true"/>
+  </asset>
+  <worldbody>
+    <light pos="0 -1 3" dir="0 1 -3" directional="true"/>
+    <geom name="ground" type="plane" size="0 0 0.05" material="floor" contype="1" conaffinity="2"/>
+    <body name="base" pos="0 0 0.17761">
+      <freejoint name="free_base"/>
+      <geom name="deck" type="box" pos="-0.002 0 0" size="0.09 0.09 0.003" mass="0.26" rgba="0.54 0.64 0.71 1"/>
+      <geom name="basket" type="box" pos="-0.00444 0.00040 -0.022" size="0.039 0.034 0.024"
+            mass="0" rgba="0.22 0.33 0.39 0.5"/>
+      <geom name="battery" type="box" pos="-0.00444 0.00040 -0.022" size="0.0235 0.0235 0.0235"
+            mass="0.40" rgba="0.93 0.52 0.13 1" contype="0" conaffinity="0"/>
+      <geom type="box" pos="0.03808 0.073 0.01575" size="0.0225 0.016 0.0125" mass="0.12"/>
+      <geom type="box" pos="-0.04024 0.073 0.01475" size="0.0225 0.016 0.0125" mass="0.12"/>
+      <geom type="box" pos="0.03808 -0.073 0.01575" size="0.0225 0.016 0.0125" mass="0.12"/>
+      <geom type="box" pos="-0.04024 -0.073 0.01475" size="0.0225 0.016 0.0125" mass="0.12"/>
+      <site name="imu" pos="0 0 -0.035" size="0.002"/>
+      <body name="left_front_thigh" pos="0.03808 0.094 0.01575">
+        <joint name="left_front_hip" type="hinge" axis="0 0.99996192 -0.00872654" damping="0.015"
+               armature="0.0003" range="-0.70 0.70"/>
+        <geom type="capsule" fromto="0 0 0 0.05142 0.00402 -0.06138" size="0.007" mass="0.04" rgba="0.10 0.59 0.76 1"/>
+        <body name="left_front_shank" pos="0.05142 0.00402 -0.06138">
+          <joint name="left_front_knee" type="hinge" axis="0 0.99996192 -0.00872654" damping="0.012" frictionloss="0.003"/>
+          <geom type="capsule" fromto="0 0 0 -0.0895 0.00698 -0.08937" size="0.006" mass="0.045" rgba="0.10 0.59 0.76 1"/>
+          <site name="left_front_ankle" pos="-0.0895 0.00698 -0.08937" size="0.002"/>
+          <geom type="cylinder" pos="-0.0895 0.02500 -0.08937"
+                quat="0.707106781 -0.707106781 0 0" size="0.017 0.018" mass="0.06" rgba="0.39 0.42 0.50 1"/>
+          <body name="left_wheel" pos="-0.0895 0.05964 -0.08937">
+            <joint name="left_wheel_joint" type="hinge" axis="0 0.99996192 -0.00872654"/>
+            <inertial pos="0 0 0" mass="0.20" diaginertia="0.0001723 0.00030756 0.0001723"/>
+            <geom name="left_tire" type="cylinder" quat="0.707106781 -0.707106781 0 0"
+                  size="0.04063 0.01668" rgba="0.095 0.12 0.16 1"/>
+            <geom type="capsule" fromto="0 0.01720 0 0.032 0.01720 0" size="0.0025"
+                  contype="0" conaffinity="0" rgba="1 0.64 0.20 1"/>
+          </body>
+        </body>
+      </body>
+      <body name="left_rear_thigh" pos="-0.04024 0.094 0.01475">
+        <joint name="left_rear_hip" type="hinge" axis="0 0.99996192 -0.00872654" damping="0.015"
+               armature="0.0003" range="-0.70 0.70"/>
+        <geom type="capsule" fromto="0 0 0 -0.05142 0.00402 -0.06138" size="0.007" mass="0.04" rgba="0.20 0.72 0.60 1"/>
+        <body name="left_rear_shank" pos="-0.05142 0.00402 -0.06138">
+          <joint name="left_rear_knee" type="hinge" axis="0 0.99996192 -0.00872654" damping="0.012" frictionloss="0.003"/>
+          <geom type="capsule" fromto="0 0 0 0.09166 0.00698 -0.08837" size="0.006" mass="0.045" rgba="0.20 0.72 0.60 1"/>
+          <site name="left_rear_ankle" pos="0.09166 0.00698 -0.08837" size="0.002"/>
+        </body>
+      </body>
+      <body name="right_front_thigh" pos="0.03808 -0.094 0.01575">
+        <joint name="right_front_hip" type="hinge" axis="0 0.99996192 0.00872654" damping="0.015"
+               armature="0.0003" range="-0.70 0.70"/>
+        <geom type="capsule" fromto="0 0 0 0.05142 -0.00402 -0.06138" size="0.007" mass="0.04" rgba="0.10 0.59 0.76 1"/>
+        <body name="right_front_shank" pos="0.05142 -0.00402 -0.06138">
+          <joint name="right_front_knee" type="hinge" axis="0 0.99996192 0.00872654" damping="0.012" frictionloss="0.003"/>
+          <geom type="capsule" fromto="0 0 0 -0.0895 -0.00698 -0.08937" size="0.006" mass="0.045" rgba="0.10 0.59 0.76 1"/>
+          <site name="right_front_ankle" pos="-0.0895 -0.00698 -0.08937" size="0.002"/>
+          <geom type="cylinder" pos="-0.0895 -0.02500 -0.08937"
+                quat="0.707106781 -0.707106781 0 0" size="0.017 0.018" mass="0.06" rgba="0.39 0.42 0.50 1"/>
+          <body name="right_wheel" pos="-0.0895 -0.05964 -0.08937">
+            <joint name="right_wheel_joint" type="hinge" axis="0 0.99996192 0.00872654"/>
+            <inertial pos="0 0 0" mass="0.20" diaginertia="0.0001723 0.00030756 0.0001723"/>
+            <geom name="right_tire" type="cylinder" quat="0.707106781 -0.707106781 0 0"
+                  size="0.04063 0.01668" rgba="0.095 0.12 0.16 1"/>
+            <geom type="capsule" fromto="0 -0.01720 0 0.032 -0.01720 0" size="0.0025"
+                  contype="0" conaffinity="0" rgba="1 0.64 0.20 1"/>
+          </body>
+        </body>
+      </body>
+      <body name="right_rear_thigh" pos="-0.04024 -0.094 0.01475">
+        <joint name="right_rear_hip" type="hinge" axis="0 0.99996192 0.00872654" damping="0.015"
+               armature="0.0003" range="-0.70 0.70"/>
+        <geom type="capsule" fromto="0 0 0 -0.05142 -0.00402 -0.06138" size="0.007" mass="0.04" rgba="0.20 0.72 0.60 1"/>
+        <body name="right_rear_shank" pos="-0.05142 -0.00402 -0.06138">
+          <joint name="right_rear_knee" type="hinge" axis="0 0.99996192 0.00872654" damping="0.012" frictionloss="0.003"/>
+          <geom type="capsule" fromto="0 0 0 0.09166 -0.00698 -0.08837" size="0.006" mass="0.045" rgba="0.20 0.72 0.60 1"/>
+          <site name="right_rear_ankle" pos="0.09166 -0.00698 -0.08837" size="0.002"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <equality>
+    <connect name="left_loop" site1="left_front_ankle" site2="left_rear_ankle"
+             solref="0.004 1" solimp="0.98 0.99 0.001"/>
+    <connect name="right_loop" site1="right_front_ankle" site2="right_rear_ankle"
+             solref="0.004 1" solimp="0.98 0.99 0.001"/>
+  </equality>
+  <actuator>
+    <motor name="left_front_servo" joint="left_front_hip" ctrlrange="-1.2 1.2"/>
+    <motor name="left_rear_servo" joint="left_rear_hip" ctrlrange="-1.2 1.2"/>
+    <motor name="right_front_servo" joint="right_front_hip" ctrlrange="-1.2 1.2"/>
+    <motor name="right_rear_servo" joint="right_rear_hip" ctrlrange="-1.2 1.2"/>
+    <motor name="left_motor" joint="left_wheel_joint"/>
+    <motor name="right_motor" joint="right_wheel_joint"/>
+  </actuator>
+  <sensor>
+    <gyro name="gyro" site="imu"/>
+    <accelerometer name="accel" site="imu"/>
+  </sensor>
+</mujoco>

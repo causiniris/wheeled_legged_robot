@@ -1,4 +1,6 @@
-# 验证记录 `_new`
+# 早期固件验证记录
+
+本文记录早期交付的结果。当前主机回归入口为 `tests/run_firmware_tests.ps1`，构建与实车验证流程见[平衡固件说明](./README_balance_new.md)。
 
 日期：2026-10-27。本次验证版本：`encoder diagnostics v2`，分别报告左右 AS5600 的通信与磁铁状态；MPU6050 独立 GPIO16/17 软件 I²C，左右 AS5600 保留 21/22、19/18。
 

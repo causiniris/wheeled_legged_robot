@@ -1,43 +1,13 @@
-# Troubleshooting
+# 故障排查
 
-This page collects common checks for bringing up the ESP32 + SimpleFOC + AS5600 + 2804 BLDC setup.
+## MT6701 读不到角度
 
-## AS5600 Does Not Show Angle Changes
+检查两个编码器的 3.3 V 供电、共地和磁铁是否居中。左侧用 SDA21/SCL22，与 MPU6050 共用总线。右侧用 SDA17/SCL16。两只 MT6701 地址均为 0x06，分别在两路 I²C 上。先用[只读传感器查看器](./SENSOR_VIEWER.md)观察两侧角度。
 
-- Check that AS5600 VCC is connected to ESP32 `3.3V`.
-- Check that AS5600 GND is connected to ESP32 GND.
-- Check that SDA is connected to GPIO21.
-- Check that SCL is connected to GPIO22.
-- Make sure the magnet is centered above the AS5600 sensor.
-- Upload `V1_01_AS5600_Sensor_Test` before testing motor control.
+## FOC 对齐失败或转动异常
 
-## Motor Does Not Move In Open Loop
+确认两轮架空，驱动有 12 V 母线，ESP32 与驱动器共地。核对电机相线、编码器和转轴固定，以及 2804 的极对数。按[平衡启动流程](./README_balance_new.md)用 L/R 检查两边的实际转向。
 
-- Confirm the SimpleFOC mini board has external 12V power.
-- Confirm ESP32 GND, driver GND, and 12V supply negative are connected together.
-- Confirm motor phases are connected to the driver output.
-- Use `T6.28` instead of very small target values such as `T1`.
-- Try increasing the voltage limit carefully with `L4` or `L5`.
+## 串口命令没反应
 
-## Motor Vibrates Or Rotates Poorly
-
-- Check that the 2804 motor pole-pair count is correct. This project uses `BLDCMotor(7)`.
-- Check motor phase wiring.
-- Confirm the encoder is mechanically aligned with the motor shaft.
-- Reduce the target velocity and voltage limit during debugging.
-
-## Closed-Loop Init Fails Or Behaves Incorrectly
-
-- Run the AS5600 sensor test first.
-- Run the open-loop motor test before closed-loop testing.
-- Make sure the motor can rotate freely during `initFOC()`.
-- Follow the recommended power-up sequence in `V1_03_ClosedLoop_Velocity_Test`.
-- If the motor direction is unexpected, check phase order and encoder orientation.
-- `ERR-MOT: No current sense.` is expected because this project uses voltage-mode torque control without current sensing.
-
-## Serial Commands Do Not Work
-
-- Set Serial Monitor baud rate to `115200`.
-- Use newline line ending if the command does not trigger.
-- Commands are case-sensitive.
-- Example commands: `T3`, `T6.28`, `T0`, `T-6.28`, `L4`, `L5`.
+平衡固件和诊断使用 115200 baud；阶跃和滑行用 921600 baud。关闭占用同一串口的监视器。平衡固件会报告 A 被拒绝的原因。若提示传感器故障锁定，修复后复位。

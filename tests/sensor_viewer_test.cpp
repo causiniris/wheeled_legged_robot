@@ -1,7 +1,7 @@
 #include <cassert>
 #include <cmath>
 #include <string>
-#include "../V1_08_Sensor_Viewer/V1_08_Sensor_Viewer.ino"
+#include "../firmware/src/diagnostics/sensor_viewer.cpp"
 
 int main() {
   setup();

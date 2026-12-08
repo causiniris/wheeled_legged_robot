@@ -1,5 +1,5 @@
 function results = identify_motor_second_order(csvFile, Rphase, Lq, Ke, Kt)
-%IDENTIFY_MOTOR_SECOND_ORDER Fit Uq -> speed second-order models from V1_05 CSV.
+%IDENTIFY_MOTOR_SECOND_ORDER Fit Uq -> speed second-order models from motor-identification CSV.
 %
 % Usage:
 %   results = identify_motor_second_order("motor_id.csv")
@@ -21,7 +21,7 @@ arguments
 end
 
 if strlength(csvFile) == 0
-    [name, folder] = uigetfile("*.csv", "Select V1_05 identification CSV");
+    [name, folder] = uigetfile("*.csv", "Select motor-identification CSV");
     if isequal(name, 0)
         error("No CSV file selected.");
     end
@@ -29,10 +29,11 @@ if strlength(csvFile) == 0
 end
 
 rawLines = readlines(csvFile);
-headerMask = startsWith(strtrim(rawLines), "t_us,run,phase,uq_cmd_V");
+headerMask = startsWith(strtrim(rawLines), "t_us,run,phase,uq_cmd_V,") | ...
+    startsWith(strtrim(rawLines), "t_us,run,phase,duty_D,Udc_V,Ua_V,");
 headerIndex = find(headerMask, 1, "last");
 if isempty(headerIndex)
-    error("No V1_05 CSV header found. Start logging before sending S and keep the CSV text.");
+    error("No identification CSV header found. Start logging before sending S and keep the CSV text.");
 end
 if nnz(headerMask) > 1
     warning("Multiple acquisition headers found; the last session will be fitted.");
@@ -41,7 +42,7 @@ candidateLines = strtrim(rawLines(headerIndex + 1:end));
 numericLineMask = ~cellfun("isempty", regexp(cellstr(candidateLines), "^\d+,\d+,\d+,", "once"));
 dataLines = candidateLines(numericLineMask);
 if isempty(dataLines)
-    error("No V1_05 numeric data lines were found after the last CSV header.");
+    error("No numeric identification data lines were found after the last CSV header.");
 end
 temporaryCsv = string(tempname) + ".csv";
 writelines([strtrim(rawLines(headerIndex)); dataLines], temporaryCsv);
@@ -50,9 +51,13 @@ opts = detectImportOptions(temporaryCsv, "FileType", "text");
 opts.VariableNamingRule = "preserve";
 T = readtable(temporaryCsv, opts);
 
-required = ["t_us", "run", "phase", "uq_cmd_V", "omega_rad_s", "angle_rad", "dt_us"];
+columns = string(T.Properties.VariableNames);
+if ~ismember("uq_cmd_V", columns) && ismember("Ua_V", columns)
+    T.uq_cmd_V = T.Ua_V;
+end
+required = ["t_us", "run", "phase", "uq_cmd_V", "omega_rad_s", "dt_us"];
 if ~all(ismember(required, string(T.Properties.VariableNames)))
-    error("CSV columns do not match V1_05. Required: %s", strjoin(required, ", "));
+    error("CSV columns do not match the identification format. Required: %s", strjoin(required, ", "));
 end
 
 T = rmmissing(T, "DataVariables", cellstr(required));

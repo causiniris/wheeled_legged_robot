@@ -11,7 +11,7 @@ class Sensor {
   virtual void init() { update(); }
 };
 enum class TorqueControlType { voltage };
-enum class MotionControlType { torque };
+enum class MotionControlType { torque, velocity };
 enum class FOCModulationType { SpaceVectorPWM };
 enum class FOCMotorStatus { motor_uncalibrated, motor_init_failed };
 enum class Direction { CW = 1, CCW = -1 };
@@ -36,8 +36,9 @@ class BLDCMotor {
   FOCMotorStatus motor_status = FOCMotorStatus::motor_uncalibrated;
   Direction sensor_direction = Direction::CW;
   struct { float Tf = 0; } LPF_velocity;
+  struct { float P = 0, I = 0, D = 0, limit = 0, output_ramp = 0; } PID_velocity;
   struct { float q = 0, d = 0; } voltage;
-  float target = 0, shaft_velocity = 0, zero_electric_angle = 0;
+  float target = 0, shaft_velocity = 0, shaft_angle = 0, zero_electric_angle = 0;
   float voltage_limit = 0, voltage_sensor_align = 0;
   bool enabled = false;
   bool failInitFoc = false;
@@ -56,7 +57,13 @@ class BLDCMotor {
   }
   void enable() { enabled = true; digitalWrite(driver_->enablePin, HIGH); }
   void loopFOC() { sensor_->update(); }
-  void move(float value) { if (enabled) target = voltage.q = value; }
+  void move(float value) {
+    if (!enabled) return;
+    target = value;
+    voltage.q = controller == MotionControlType::velocity ?
+      std::clamp(PID_velocity.P * (target - shaft_velocity), -PID_velocity.limit, PID_velocity.limit) :
+      target;
+  }
  private:
   Sensor* sensor_ = nullptr;
   BLDCDriver3PWM* driver_ = nullptr;

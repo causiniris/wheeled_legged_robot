@@ -5,7 +5,7 @@
 #include <string>
 #include <type_traits>
 
-#include "../../V1_07_DualMotor_Test_new/V1_07_DualMotor_Test_new.ino"
+#include "../../firmware/src/diagnostics/dual_motor_test.cpp"
 
 static_assert(std::is_same<decltype(stopRequested), std::atomic<bool>>::value,
               "The cross-core stop latch must be atomic");
@@ -39,8 +39,8 @@ int main(int argc, char** argv) {
     setup();
     assert(running && !faultLatched);
     assert(hostPins[LEFT_EN] == HIGH && hostPins[RIGHT_EN] == HIGH);
-    assert(std::fabs(leftMotor.voltage.q - TEST_VOLTAGE) < 0.0001f);
-    assert(std::fabs(rightMotor.voltage.q + TEST_VOLTAGE) < 0.0001f);
+    assert(std::fabs(leftMotor.voltage.q - LEFT_MOTOR_SIGN * TEST_VOLTAGE) < 0.0001f);
+    assert(std::fabs(rightMotor.voltage.q - RIGHT_MOTOR_SIGN * TEST_VOLTAGE) < 0.0001f);
     assert(std::fabs(leftSensor.getSensorAngle() - _2PI * 0.5f) < 0.0001f);
     Wire.registers[0x06][0x03] = 0x00;
     Wire.registers[0x06][0x04] = 0xFC;
