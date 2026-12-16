@@ -156,7 +156,7 @@ void BalanceNode::process_serial() {
     }
     if (c == '+') trim_deg_ = control_math::clamp(trim_deg_ + 0.1f, -5, 5);
     else if (c == '-') trim_deg_ = control_math::clamp(trim_deg_ - 0.1f, -5, 5);
-    else if (c == '1') controller_.gains.kp = fminf(60.0f, controller_.gains.kp + 0.5f);
+    else if (c == '1') controller_.gains.kp = fminf(MAX_ANGLE_KP, controller_.gains.kp + 0.5f);
     else if (c == '0') controller_.gains.kp = fmaxf(0.0f, controller_.gains.kp - 0.5f);
     else if (c == '3') controller_.gains.kd = fminf(5.0f, controller_.gains.kd + 0.02f);
     else if (c == '2') controller_.gains.kd = fmaxf(0.0f, controller_.gains.kd - 0.02f);

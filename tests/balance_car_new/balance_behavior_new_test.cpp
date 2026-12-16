@@ -63,7 +63,7 @@ struct BalanceNodeFixture {
     command('M');
     assert(Serial.output.find("bus_v=12.00 uq_max_v=3.00") != std::string::npos);
     assert(Serial.output.find("motor_kp=0.031 motor_ki=0.043") != std::string::npos);
-    assert(Serial.output.find("right_motor_kp=0.024 right_motor_ki=0.040") != std::string::npos);
+    assert(Serial.output.find("right_motor_kp=0.012 right_motor_ki=0.052") != std::string::npos);
     assert(!node.driving());
 
     for (char key : {'B', 'b', 'N', 'n'}) {
@@ -76,8 +76,8 @@ struct BalanceNodeFixture {
       assert(hostPins[LEFT_EN] == left && hostPins[RIGHT_EN] != left);
       auto& motor = left ? node.left_motor_ : node.right_motor_;
       assert(motor.controller == MotionControlType::velocity);
-      assert(motor.PID_velocity.P == (left ? 0.031f : 0.024f));
-      assert(motor.PID_velocity.I == (left ? 0.043f : 0.040f));
+      assert(motor.PID_velocity.P == (left ? 0.031f : 0.012f));
+      assert(motor.PID_velocity.I == (left ? 0.043f : 0.052f));
       assert(motor.PID_velocity.limit == SPEED_TEST_VOLTAGE_LIMIT);
       const float shaft_sign = left ? -1.0f : 1.0f;
       assert(motor.target == reference * shaft_sign);
@@ -158,7 +158,12 @@ struct BalanceNodeFixture {
     assert(Serial.output.find("WARNING: arm pitch") != std::string::npos);
     command('X');
     assert(Serial.output.find("axis=X signs=1/") != std::string::npos);
-    assert(Serial.output.find("Kp=45.00 Ki=0.00 Kd=2.26") != std::string::npos);
+    assert(Serial.output.find("Kp=60.00 Ki=0.00 Kd=2.26") != std::string::npos);
+    command('1'); assert(node.controller_.gains.kp == 60.5f);
+    node.controller_.gains.kp = 99.5f;
+    command('1'); command('1'); assert(node.controller_.gains.kp == 100.0f);
+    command('0'); assert(node.controller_.gains.kp == 99.5f);
+    node.controller_.gains.kp = INITIAL_ANGLE_KP;
 
     setImuWord(0x47, 2620);
     setImuWord(0x45, -3930);
@@ -392,7 +397,10 @@ struct BalanceNodeFixture {
     for (int i = 0; i < 40; ++i) { node.spin_once(); hostTimeUs += BALANCE_PERIOD_US; }
     assert(node.armed_ && !node.fault_latched_ && hostPins[LEFT_EN] && hostPins[RIGHT_EN]);
     assert(std::abs(node.controller_.output().speed_lean_deg + 1.0f) < 0.001f);
-    assert(node.controller_.output().voltage_v > 0 && node.controller_.output().voltage_v < 1.0f);
+    // A 1-degree lean reference contributes Kp * pi/180 volts (about 1.05 V at Kp=60).
+    assert(std::abs(node.controller_.output().voltage_v -
+                    node.controller_.gains.kp * control_math::RAD_PER_DEG) < 0.01f);
+    assert(node.controller_.output().voltage_v < MOTOR_VOLTAGE_LIMIT);
     node.right_motor_.shaft_velocity = std::numeric_limits<float>::quiet_NaN();
     node.spin_once();
     assert(node.fault_latched_ && !node.driving() && !hostPins[LEFT_EN] && !hostPins[RIGHT_EN]);

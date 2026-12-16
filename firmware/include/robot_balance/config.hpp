@@ -36,7 +36,8 @@ static_assert(RIGHT_MOTOR_SIGN * RIGHT_MOTOR_SIGN == 1.0f, "Right sign must be +
 
 // Upright-loop gains selected in the fixed-leg robot trials.
 // Angle gains use radians. The wheel-speed PI gives a lean correction in degrees.
-constexpr float INITIAL_ANGLE_KP = 45.0f, INITIAL_ANGLE_KI = 0.0f, INITIAL_ANGLE_KD = 2.26f;
+constexpr float MAX_ANGLE_KP = 100.0f;
+constexpr float INITIAL_ANGLE_KP = 60.0f, INITIAL_ANGLE_KI = 0.0f, INITIAL_ANGLE_KD = 2.26f;
 constexpr float SPEED_KP = 0.31f; // deg / (wheel rad/s)
 constexpr float SPEED_KI = 0.20f; // deg / wheel rad
 constexpr float MAX_SPEED_LEAN_DEG = 1.0f;
@@ -46,9 +47,9 @@ constexpr uint32_t PITCH_CHANGE_WINDOW_US = 500000;
 constexpr float TEST_VOLTAGE = 0.5f;
 constexpr uint32_t TEST_DURATION_MS = 200;
 // Single-wheel test gains only. Left uses new_homework run 14.
-// Right uses the mean response of the unloaded +/-10 rad/s traces in motor_speed_lr_04.csv.
-constexpr float LEFT_MOTOR_SPEED_KP = 0.031f, RIGHT_MOTOR_SPEED_KP = 0.024f; // V / (rad/s)
-constexpr float LEFT_MOTOR_SPEED_KI = 0.043f, RIGHT_MOTOR_SPEED_KI = 0.040f; // V / rad
+// Right uses the user-selected PI gains for closed-loop wheel-speed tuning.
+constexpr float LEFT_MOTOR_SPEED_KP = 0.031f, RIGHT_MOTOR_SPEED_KP = 0.012f; // V / (rad/s)
+constexpr float LEFT_MOTOR_SPEED_KI = 0.043f, RIGHT_MOTOR_SPEED_KI = 0.052f; // V / rad
 constexpr float SPEED_TEST_REFERENCE_RAD_S = 10.0f;
 constexpr float SPEED_TEST_VOLTAGE_LIMIT = 0.5f;
 constexpr uint32_t SPEED_TEST_DURATION_MS = 4000;

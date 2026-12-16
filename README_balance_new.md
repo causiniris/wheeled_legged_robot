@@ -91,7 +91,7 @@ pio device monitor -e balance_car_new -b 115200
 | `V` | 查看零速外环状态 |
 | `?` | 查看当前 Kp、Ki、Kd、参考角、方向和速度环状态 |
 
-姿态环默认值为 Kp=45.00 V/rad、Ki=0 V/(rad·s)、Kd=2.26 V/(rad/s)，沿用最低腿姿实车试调基线。驱动使用 12 V 母线，平衡控制的 q 轴电压指令限幅 ±3 V。早期计算与仿真见[参数计算说明](analysis/revised_motor_pid/balance_defaults.md)，实时曲线与详细操作见 [BALANCE_VIEWER_TUNING.md](BALANCE_VIEWER_TUNING.md)。
+姿态环默认值为 Kp=60.00 V/rad、Ki=0 V/(rad·s)、Kd=2.26 V/(rad/s)，按实车试调需求设置。驱动使用 12 V 母线，平衡控制的 q 轴电压指令限幅 ±3 V。早期计算与仿真见[参数计算说明](analysis/revised_motor_pid/balance_defaults.md)，实时曲线与详细操作见 [BALANCE_VIEWER_TUNING.md](BALANCE_VIEWER_TUNING.md)。
 
 确认纠偏方向后，先用默认双环做扶持下约 1° 的小扰动试验。来回明显振荡时先停机，检查方向、延迟和结构松动，再考虑降低 Kp 或调整 Kd。输出持续达到 ±3 V 时，检查供电、负载和可用转矩。
 
