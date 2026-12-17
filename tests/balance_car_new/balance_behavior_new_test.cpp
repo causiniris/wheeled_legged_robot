@@ -258,8 +258,13 @@ struct BalanceNodeFixture {
 
     prepareHealthyDevices();
     hostInitFocHook = failRightSensorDuringAlignment;
+    hostPinReadHook = [](int pin) { return pin == RIGHT_I2C_SCL ? LOW : HIGH; };
     node.setup();
     assert(node.fault_latched_ && !node.motors_ready_ && !hostPins[LEFT_EN] && !hostPins[RIGHT_EN]);
+    assert(Serial.output.find("I2C_LINE_STATUS RIGHT SDA_GPIO17=HIGH SCL_GPIO16=LOW")
+           != std::string::npos);
+    assert(Serial.output.find("SCL on GPIO16 reads LOW") != std::string::npos);
+    hostPinReadHook = nullptr;
     Serial.output.clear();
     command('A');
     assert(!node.driving() && !hostPins[LEFT_EN] && !hostPins[RIGHT_EN]);
@@ -346,10 +351,16 @@ struct BalanceNodeFixture {
     assert(Serial.output.find("FAULT: MPU6050 I2C_ERROR: register write failed") != std::string::npos);
     assert(Serial.output.find("reg=0x3B wire_code=2 received=0 expected=14") != std::string::npos);
 
-    healthySetup(); command('A'); Wire.shortReadAddress = 0x68; hostTimeUs += 5000; node.spin_once();
+    healthySetup(); command('A');
+    hostPinReadHook = [](int pin) { return pin == LEFT_I2C_SDA ? LOW : HIGH; };
+    Wire.shortReadAddress = 0x68; hostTimeUs += 5000; node.spin_once();
     assert(node.fault_latched_ && !node.driving() && !hostPins[LEFT_EN] && !hostPins[RIGHT_EN]);
     assert(Serial.output.find("FAULT: MPU6050 I2C_ERROR: short read") != std::string::npos);
     assert(Serial.output.find("reg=0x3B wire_code=0 received=13 expected=14") != std::string::npos);
+    assert(Serial.output.find("I2C_LINE_STATUS LEFT MPU6050/MT6701 SDA_GPIO21=LOW SCL_GPIO22=HIGH")
+           != std::string::npos);
+    assert(Serial.output.find("SDA on GPIO21 reads LOW") != std::string::npos);
+    hostPinReadHook = nullptr;
 
     healthySetup(); command('A'); setAccelZ(20480); // 2.5 g is within the new full scale.
     hostTimeUs += BALANCE_PERIOD_US; node.spin_once();

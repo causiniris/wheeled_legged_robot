@@ -5,6 +5,7 @@
 #include <Wire.h>
 
 #include "robot_balance/config.hpp"
+#include "robot_balance/i2c_bus_diagnostic.hpp"
 
 namespace robot_balance {
 
@@ -81,6 +82,7 @@ inline void print_encoder_diagnostic(const char* side, int sda, int scl, const M
       Serial.printf("I2C_SHORT_READ reg=0x%02X received=%u available=%d expected=%u\n",
                     unsigned(d.reg), unsigned(d.received), d.available, unsigned(d.expected));
     }
+    print_i2c_bus_pin_levels(side, sda, scl);
     return;
   }
   Serial.println("angle read OK (magnetic field not checked)");

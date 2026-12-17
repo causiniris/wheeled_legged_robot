@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "robot_balance/control_math.hpp"
+#include "robot_balance/i2c_bus_diagnostic.hpp"
 
 namespace robot_balance {
 using namespace config;
@@ -100,6 +101,7 @@ void PitchEstimator::print_read_diagnostic(const ImuSample& s) const {
   Serial.printf("IMU DETAIL: addr=0x%02X reg=0x%02X wire_code=%u received=%u expected=%u available=%d read_us=%lu\n",
                 unsigned(MPU6050_ADDRESS), unsigned(d.reg), unsigned(d.writeCode), unsigned(d.received),
                 unsigned(d.expected), d.available, static_cast<unsigned long>(read_duration_us_));
+  print_i2c_bus_pin_levels("LEFT MPU6050/MT6701", LEFT_I2C_SDA, LEFT_I2C_SCL);
   if (d.writeCode == 0 && d.received == d.expected && d.available >= d.expected) {
     Serial.printf("IMU SAMPLE: accel_raw=%d/%d/%d gyro_raw=%d/%d/%d pitch_axis=%c\n",
                   s.ax, s.ay, s.az, s.gx, s.gy, s.gz, IMU_PITCH_AXIS);
@@ -112,6 +114,7 @@ bool PitchEstimator::initialize() {
                   unsigned(MPU6050_ADDRESS), unsigned(mpu_.diagnostic.reg),
                   unsigned(mpu_.diagnostic.writeCode), unsigned(mpu_.diagnostic.received),
                   unsigned(mpu_.diagnostic.expected));
+    print_i2c_bus_pin_levels("LEFT MPU6050/MT6701", LEFT_I2C_SDA, LEFT_I2C_SCL);
     return false;
   }
   Serial.printf("MPU6050 WHO_AM_I=0x%02X\n", unsigned(identity));
@@ -125,6 +128,7 @@ bool PitchEstimator::initialize() {
     Serial.printf("MPU6050 I2C_ERROR: config failed reg=0x%02X wire_code=%u received=%u expected=%u\n",
                   unsigned(mpu_.diagnostic.reg), unsigned(mpu_.diagnostic.writeCode),
                   unsigned(mpu_.diagnostic.received), unsigned(mpu_.diagnostic.expected));
+    print_i2c_bus_pin_levels("LEFT MPU6050/MT6701", LEFT_I2C_SDA, LEFT_I2C_SCL);
     return false;
   }
   Serial.printf("IMU accel range configured: +/-%.0f g\n", 32768.0f / Mpu6050::ACCEL_COUNTS_PER_G);
