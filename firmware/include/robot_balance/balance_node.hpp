@@ -4,6 +4,8 @@
 #include "robot_balance/mt6701_sensor.hpp"
 #include "robot_balance/pitch_estimator.hpp"
 
+#include "robot_balance/body_id.hpp"
+
 namespace robot_balance {
 
 class BalanceNode {
@@ -29,6 +31,12 @@ class BalanceNode {
   void start_wheel_test(uint8_t wheel, float speed_reference_rad_s);
   void publish_telemetry();
   void print_encoder_diagnostics(bool include_healthy = false) const;
+  void process_body_id_command(const char* line);
+  void start_body_id_trial(body_id::Mode mode, float amplitude, float frequency_hz,
+                           float active_s);
+  void finish_body_id_trial(const char* reason);
+  void publish_body_id_sample(uint32_t now_us, int phase, float vref_m_s,
+                              float voltage_disturbance_v, float axle_speed_m_s);
   static bool initialize_motor(
     BLDCMotor& motor, BLDCDriver3PWM& driver, Mt6701Sensor& sensor, bool& linked,
     const char* label);
@@ -61,7 +69,7 @@ class BalanceNode {
   bool armed_ = false;
   const char* fault_reason_ = nullptr;
   bool autotune_guard_ = false;
-  char wheel_pi_command_[32]{};
+  char wheel_pi_command_[120]{};
   uint8_t wheel_pi_command_length_ = 0;
   bool receiving_wheel_pi_ = false;
   bool discard_wheel_pi_ = false;
@@ -73,6 +81,15 @@ class BalanceNode {
   uint32_t last_telemetry_ms_ = 0;
   uint32_t last_foc_us_ = 0;
   uint32_t max_foc_gap_us_ = 0;
+  body_id::Trial body_id_trial_;
+  bool body_id_configured_ = false;
+  uint32_t last_body_id_heartbeat_ms_ = 0;
+#ifdef BODY_ID_EXPERIMENT
+  char body_id_command_[120]{};
+  uint8_t body_id_command_length_ = 0;
+  bool receiving_body_id_command_ = false;
+  bool discard_body_id_command_ = false;
+#endif
 };
 
 }  // namespace robot_balance

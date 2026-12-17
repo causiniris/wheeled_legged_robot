@@ -11,15 +11,24 @@ struct PidGains {
 };
 
 struct BalanceInput {
+  BalanceInput() = default;
+  BalanceInput(float pitch, float rate, float trim, float speed, float dt,
+               float reference = 0.0f, float disturbance = 0.0f)
+      : pitch_deg(pitch), pitch_rate_deg_s(rate), trim_deg(trim),
+        wheel_speed_rad_s(speed), dt_s(dt), wheel_speed_reference_rad_s(reference),
+        voltage_disturbance_v(disturbance) {}
   float pitch_deg;
   float pitch_rate_deg_s;
   float trim_deg;
   float wheel_speed_rad_s;
   float dt_s;
+  float wheel_speed_reference_rad_s = 0.0f;
+  float voltage_disturbance_v = 0.0f;
 };
 
 struct BalanceOutput {
   float voltage_v = 0.0f;
+  float controller_voltage_v = 0.0f;
   float speed_lean_deg = 0.0f;
 };
 

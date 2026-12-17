@@ -1,5 +1,7 @@
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +24,95 @@ EDITABLE_MOTOR_CFG = SPLIT_MOTOR_CFG + " motor_pi_edit=1"
 
 
 class BalanceViewerTest(unittest.TestCase):
+    def test_measurement_buttons_record_data_on_the_existing_connection(self):
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from tools.body_id_capture import BodyIdCapture
+        from tests.test_body_id_capture import INFO
+
+        class FakeSerial:
+            def __init__(self):
+                self.data = ((EDITABLE_MOTOR_CFG + " body_id=1\n") + ROW.replace("A=1", "A=0") + "\n").encode()
+                self.sent = []
+            @property
+            def in_waiting(self):
+                return len(self.data)
+            def read(self, size):
+                result, self.data = self.data[:size], self.data[size:]
+                return result
+            def write(self, payload):
+                self.sent.append(payload)
+                if payload == b"@INFO\n":
+                    self.data += (INFO+"\n").encode()
+                elif payload.startswith(b"@IDCFG"):
+                    self.data += b"#CFG,accepted,radius_m=0.0425000\n"
+                elif payload.startswith((b"@SIN", b"@PUL")):
+                    sine = payload.startswith(b"@SIN")
+                    self.data += (b"#BEGIN,sine,1,0.01,4,0.0425\n" if sine else
+                                  b"#BEGIN,pulse,0,-0.1,0.5,0.0425\n")
+                    total, active_end = (400, 6000000) if sine else (224, 2500000)
+                    for i in range(total):
+                        stamp = (i+1)*20000
+                        phase = 0 if stamp < 2000000 else 1 if stamp < active_end else 2
+                        self.data += ("#DATA,"+",".join(map(str,[i,stamp,phase]+[0]*14))+"\n").encode()
+                    self.data += f"#END,ok,trial complete,{total},0\n".encode()
+                return len(payload)
+            def close(self):
+                pass
+
+        connection = FakeSerial()
+        with tempfile.TemporaryDirectory() as directory:
+            def make_capture(send, port):
+                return BodyIdCapture(send, port, directory, .0425)
+
+            def show():
+                fig = plt.gcf()
+                fig._balance_animation._func(0)
+                connection.data += (ROW.replace("A=1", "A=0")+"\n").encode()
+                fig._balance_animation._func(0)
+                fig._balance_animation._func(0)
+                capture = fig._body_id_capture
+                self.assertTrue(capture.configured, (connection.sent, capture.info))
+                connection.data = (ROW+"\n").encode()
+                fig._balance_animation._func(0)
+                fig._sine_button._observers.process("clicked", None)
+                self.assertEqual(connection.sent[-1],b"@SIN 1.000000 0.010000\n")
+                self.assertNotIn(b"A",connection.sent)
+                for _ in range(12):
+                    fig._balance_animation._func(0)
+                self.assertFalse(capture.active)
+                meta = json.loads(capture.path.with_suffix('.json').read_text(encoding='utf-8'))
+                self.assertEqual(meta['status'],'ok')
+                self.assertEqual(meta['captured_samples'],400)
+                self.assertEqual(fig._sine_button.label.get_text(),"开始正弦测量")
+                fig._pulse_field.set_val("-0.10")
+                fig._pulse_button._observers.process("clicked", None)
+                self.assertEqual(connection.sent[-1], b"@PUL -0.100000\n")
+                self.assertEqual(fig._pulse_button.label.get_text(), "结束双脉冲测量")
+                fig._sine_button._observers.process("clicked", None)
+                self.assertEqual(connection.sent[-1], b"@PUL -0.100000\n")
+                for _ in range(12):
+                    fig._balance_animation._func(0)
+                self.assertFalse(capture.active)
+                pulse = json.loads(capture.path.with_suffix('.json').read_text(encoding='utf-8'))
+                self.assertEqual(pulse['status'], 'ok')
+                self.assertEqual(pulse['mode'], 'pulse')
+                self.assertEqual(pulse['captured_samples'], 224)
+                self.assertEqual(fig._pulse_button.label.get_text(), "开始双脉冲测量")
+                preview = Path(tempfile.gettempdir())/'codex_balance_measurement_ui.png'
+                fig.savefig(preview, dpi=120)
+                fig._balance_animation._draw_was_started = True
+
+            with patch("sys.argv",["balance_viewer.py","--port","FAKE"]), \
+                 patch("serial.Serial",return_value=connection), \
+                 patch.object(viewer,"BodyIdCapture",side_effect=make_capture), \
+                 patch("time.monotonic",return_value=100.), \
+                 patch("matplotlib.pyplot.show",side_effect=show):
+                self.assertEqual(viewer.main(),0)
+            self.assertEqual(connection.sent[-1],b"X")
+        plt.close("all")
+
     def test_parse_telemetry(self):
         sample = viewer.parse_sample(ROW)
         self.assertEqual(sample["pitch"], 2)

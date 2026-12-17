@@ -16,11 +16,15 @@ function Build-Test([string]$testPath, [string[]]$sources, [string]$suffix = '')
     return $binary
 }
 
-foreach ($test in @('balance_behavior_new_test', 'shared_i2c_mt6701_test', 'calibration_angle_span_test', 'autotune_guard_test')) {
+foreach ($test in @('balance_behavior_new_test', 'shared_i2c_mt6701_test', 'calibration_angle_span_test', 'autotune_guard_test', 'body_id_integrated_test')) {
     $binary = Build-Test "balance_car_new/$test.cpp" $balanceUnits
     & $binary
     if ($LASTEXITCODE -ne 0) { throw "Host test failed: $test" }
 }
+
+$bodyIdTest = Build-Test 'balance_car_new/body_id_test.cpp' ($balanceUnits + '-DBODY_ID_EXPERIMENT')
+& $bodyIdTest
+if ($LASTEXITCODE -ne 0) { throw 'Standalone body ID host test failed' }
 
 $sensorTest = Build-Test 'sensor_viewer_test.cpp' @()
 & $sensorTest

@@ -8,9 +8,11 @@ import time
 
 try:
     from auto_pid import AutoPid
+    from body_id_capture import BodyIdCapture
     from balance_protocol import FIELDS, MOTOR_TEST_FIELDS, parse_motor_config, parse_sample
 except ModuleNotFoundError:
     from tools.auto_pid import AutoPid
+    from tools.body_id_capture import BodyIdCapture
     from tools.balance_protocol import FIELDS, MOTOR_TEST_FIELDS, parse_motor_config, parse_sample
 
 def main():
@@ -58,7 +60,7 @@ def main():
         writer.writeheader()
     fig, axes = plt.subplots(4, 1, sharex=True, figsize=(11, 9))
     fig.canvas.manager.set_window_title(f"Balance Viewer - {port}")
-    fig.subplots_adjust(left=0.09, right=0.98, top=0.97, bottom=0.45, hspace=0.15)
+    fig.subplots_adjust(left=0.09, right=0.98, top=0.97, bottom=0.49, hspace=0.15)
     groups = (("pitch", "set", "target"), ("rate",), ("u", "test_u"), ("wl", "wr", "speed_ref"))
     labels = ("Pitch (deg)", "Rate (deg/s)", "Uq cmd (V)", "Wheel (rad/s)")
     line_labels = {"test_u": "test Uq", "speed_ref": "speed reference"}
@@ -88,6 +90,7 @@ def main():
             raise OSError("serial command not fully written")
 
     tuner = AutoPid(write_command)
+    capture = BodyIdCapture(write_command, port)
 
     def show_motor_settings(sample=None):
         if motor_config is None:
@@ -116,6 +119,17 @@ def main():
         )
 
     def send(command):
+        if capture.active:
+            if command in ("X", "x"):
+                try:
+                    write_command("X")
+                finally:
+                    capture.abort("operator stop X")
+                notice.set_text("STOP X sent; measurement saved as incomplete.")
+                return
+            else:
+                notice.set_text("测量中，可再次点击当前测量按钮结束，或 STOP X 停机。")
+                return
         if command == "AUTO":
             if tuner.active:
                 tuner.cancel("operator stop")
@@ -186,6 +200,41 @@ def main():
         button = Button(fig.add_axes(rect), title, color="lightcoral" if key == "X" else "0.85")
         button.on_clicked(lambda event, command=key: send(command))
         buttons.append(button)
+    sine_hz = TextBox(fig.add_axes((0.055, 0.397, 0.075, 0.031)), "Hz", initial="1.0")
+    sine_amp = TextBox(fig.add_axes((0.205, 0.397, 0.075, 0.031)), "m/s", initial="0.01")
+    sine_button = Button(fig.add_axes((0.315, 0.395, 0.20, 0.036)), "开始正弦测量", color="#d9ece4")
+    pulse_amp = TextBox(fig.add_axes((0.575, 0.397, 0.075, 0.031)), "V", initial="0.10")
+    pulse_button = Button(fig.add_axes((0.68, 0.395, 0.20, 0.036)), "开始双脉冲测量", color="#d9ece4")
+    for button in (sine_button, pulse_button):
+        button.label.set_fontfamily("Microsoft YaHei")
+    capture_status = fig.text(0.02, 0.446, capture.message, fontsize=9, family="Microsoft YaHei")
+
+    def update_capture_controls():
+        mode = capture.meta['mode'] if capture.active else None
+        capture_status.set_text(capture.message)
+        sine_button.label.set_text("结束正弦测量" if mode == "sine" else "开始正弦测量")
+        pulse_button.label.set_text("结束双脉冲测量" if mode == "pulse" else "开始双脉冲测量")
+
+    def start_measurement(mode):
+        try:
+            if capture.active:
+                if capture.meta['mode'] != mode:
+                    raise ValueError("请先结束当前测量")
+                capture.stop()
+            elif tuner.active:
+                raise ValueError("自动调参结束后再开始测量")
+            elif last_sample_wall is None or time.monotonic()-last_sample_wall > 1:
+                raise ValueError("需要新鲜的平衡遥测数据")
+            elif mode == "sine":
+                capture.begin(float(sine_hz.text), float(sine_amp.text), latest_sample, time.monotonic())
+            else:
+                capture.begin_pulse(float(pulse_amp.text), latest_sample, time.monotonic())
+        except (ValueError, OSError, serial.SerialException) as exc:
+            capture.message = str(exc)
+        update_capture_controls()
+
+    sine_button.on_clicked(lambda _: start_measurement("sine"))
+    pulse_button.on_clicked(lambda _: start_measurement("pulse"))
     auxiliary_commands = (("MOTOR M", "M"), ("L SPEED +", "B"), ("L SPEED -", "b"),
                           ("R SPEED +", "N"), ("R SPEED -", "n"), ("TRIM +", "+"), ("TRIM -", "-"))
     for i, (title, key) in enumerate(auxiliary_commands):
@@ -214,9 +263,15 @@ def main():
             tuner.tick(time.monotonic())
             notice.set_text(tuner.message)
         try:
+            capture.tick(time.monotonic())
+        except (ValueError, OSError, serial.SerialException) as exc:
+            capture.abort(str(exc))
+        try:
             pending.extend(connection.read(min(connection.in_waiting, 8192)))
         except (serial.SerialException, OSError) as exc:
             show_motor_settings()
+            capture.abort("serial disconnected")
+            update_capture_controls()
             tuner.cancel("serial disconnected; cut motor power")
             status.set_text(f"Serial disconnected: {exc}; cut motor power if necessary.")
             notice.set_text(tuner.message)
@@ -225,6 +280,13 @@ def main():
             raw, _, rest = pending.partition(b"\n")
             pending[:] = rest
             line = raw.decode("utf-8", errors="replace").strip()
+            try:
+                handled = capture.on_line(line, time.monotonic())
+            except (ValueError, OSError, KeyError, serial.SerialException) as exc:
+                capture.abort(str(exc))
+                handled = True
+            if handled:
+                continue
             config = parse_motor_config(line)
             if config is not None:
                 for side, prefix in (("L", ""), ("R", "right_")):
@@ -263,6 +325,11 @@ def main():
             last_time = now
             last_sample_wall = time.monotonic()
             latest_sample = sample
+            if motor_config and motor_config.get("body_id"):
+                try:
+                    capture.configure(sample, last_sample_wall)
+                except (OSError, serial.SerialException) as exc:
+                    capture.message = str(exc)
             show_motor_settings(sample)
             if tuner.active:
                 tuner.on_sample(sample, last_sample_wall)
@@ -286,6 +353,7 @@ def main():
             status.set_text(fault_status or f"{port} | A={int(sample['A'])} T={int(sample['T'])} F={int(sample['F'])} | "
                             f"Kp={sample['kp']:.2f} Ki={sample['ki']:.2f} Kd={sample['kd']:.2f} | "
                             f"Trim {sample['set']:+.2f} deg")
+        update_capture_controls()
         if len(pending) > 16384:
             pending.clear()
         if fault_status is None and last_sample_wall is not None and time.monotonic() - last_sample_wall > 1:
@@ -304,9 +372,18 @@ def main():
     fig._balance_animation = animation
     fig._balance_buttons = buttons
     fig._wheel_pi_fields = wheel_pi_fields
+    fig._sine_button = sine_button
+    fig._sine_fields = (sine_hz, sine_amp)
+    fig._pulse_button = pulse_button
+    fig._pulse_field = pulse_amp
+    fig._body_id_capture = capture
     try:
         plt.show()
     finally:
+        try:
+            capture.abort("window closed")
+        except (OSError, serial.SerialException):
+            pass
         tuner.cancel("window closed")
         try:
             connection.write(b"X")

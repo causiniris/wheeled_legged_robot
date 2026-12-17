@@ -42,6 +42,7 @@ def parse_motor_config(line):
     config["mode"] = fields["mode"]
     config["current_sense"] = int(fields["current_sense"])
     config["motor_pi_edit"] = fields.get("motor_pi_edit") == "1"
+    config["body_id"] = fields.get("body_id") == "1"
     return config
 
 
