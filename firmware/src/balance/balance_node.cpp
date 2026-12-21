@@ -1,6 +1,7 @@
 #include "robot_balance/balance_node.hpp"
 
 #include <math.h>
+#include "robot_balance/wifi_remote.hpp"
 
 #include "robot_balance/config.hpp"
 #include "robot_balance/control_math.hpp"
@@ -37,6 +38,8 @@ void BalanceNode::stop_motors(const char* reason) {
     right_motor_.target = 0;
     right_motor_.voltage.q = right_motor_.voltage.d = 0;
   }
+  remote_owned_ = false;
+  remote_speed_ = remote_turn_ = 0.0f;
   armed_ = false;
   test_wheel_ = 0;
   test_speed_rad_s_ = 0.0f;
@@ -115,6 +118,7 @@ void BalanceNode::setup() {
   pinMode(LEFT_EN, OUTPUT); pinMode(RIGHT_EN, OUTPUT); disable_drive_enables();
   Serial.setTxBufferSize(512);
   Serial.begin(115200);
+  wifi_remote::begin();
   delay(500);
   Serial.println("V1_06_TwoWheel_Balance_Car_new / ESP32 / SimpleFOC 2.3.3 / encoder diagnostics v2");
   Serial.printf("Left PWM 32/33/25 EN12 I2C21/22; Right PWM14/27/26 EN13 I2C%d/%d\n",
@@ -175,6 +179,7 @@ void BalanceNode::setup() {
 }
 
 void BalanceNode::spin_once() {
+  process_remote();
   if (!motors_ready_ || !estimator_.ready() || fault_latched_) {
     process_serial();
     delay(2);
@@ -202,8 +207,8 @@ void BalanceNode::spin_once() {
   // A wheel in the speed test accepts rad/s. All other modes accept q-axis volts.
   const float test_target = test_speed_rad_s_ != 0.0f ? test_speed_rad_s_ : TEST_VOLTAGE;
   const float balance_voltage = controller_.output().voltage_v;
-  left_motor_.move(LEFT_MOTOR_SIGN * (armed_ ? balance_voltage : (test_wheel_ == 1 ? test_target : 0.0f)));
-  right_motor_.move(RIGHT_MOTOR_SIGN * (armed_ ? balance_voltage : (test_wheel_ == 2 ? test_target : 0.0f)));
+  left_motor_.move(LEFT_MOTOR_SIGN * (armed_ ? control_math::clamp(balance_voltage + remote_turn_, -MOTOR_VOLTAGE_LIMIT, MOTOR_VOLTAGE_LIMIT) : (test_wheel_ == 1 ? test_target : 0.0f)));
+  right_motor_.move(RIGHT_MOTOR_SIGN * (armed_ ? control_math::clamp(balance_voltage - remote_turn_, -MOTOR_VOLTAGE_LIMIT, MOTOR_VOLTAGE_LIMIT) : (test_wheel_ == 2 ? test_target : 0.0f)));
   if (!isfinite(left_motor_.shaft_velocity) || !isfinite(right_motor_.shaft_velocity)) {
     latch_fault("invalid wheel speed"); return;
   }
@@ -262,8 +267,26 @@ void BalanceNode::update_control(float dt_s) {
   const float wheel_speed_rad_s = 0.5f * (LEFT_MOTOR_SIGN * left_motor_.shaft_velocity +
                                          RIGHT_MOTOR_SIGN * right_motor_.shaft_velocity);
   const BalanceOutput output = controller_.update({
-    estimator_.pitch_deg(), estimator_.control_rate_deg_s(), trim_deg_, wheel_speed_rad_s, dt_s});
+    estimator_.pitch_deg(), estimator_.control_rate_deg_s(), trim_deg_, wheel_speed_rad_s, dt_s, remote_speed_});
   if (!isfinite(output.voltage_v)) latch_fault("non-finite controller output");
+}
+
+void BalanceNode::process_remote() {
+  if (remote_owned_ && millis() - remote_last_ms_ > 500)
+    stop_motors("wireless heartbeat timeout");
+  wifi_remote::Command command;
+  if (wifi_remote::receive(command)) {
+    if (command.kind == 'X') stop_motors("wireless stop");
+    else if (command.kind == 'A' && !autotune_guard_ &&
+             fabsf(estimator_.pitch_deg() - trim_deg_) <= ARM_PITCH_WARNING_DEG &&
+             fabsf(estimator_.rate_deg_s()) <= ARM_RATE_WARNING_DEG_S && can_start()) {
+      left_motor_.enable(); right_motor_.enable(); armed_ = true;
+      remote_owned_ = true; remote_last_ms_ = millis();
+    } else if (command.kind == 'D' && remote_owned_ && armed_) {
+      remote_last_ms_ = millis(); remote_speed_ = command.speed; remote_turn_ = command.turn;
+    }
+  }
+  wifi_remote::status(armed_, fault_latched_);
 }
 
 }  // namespace robot_balance

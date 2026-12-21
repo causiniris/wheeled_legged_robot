@@ -23,6 +23,11 @@ class BalanceNode {
   bool pitch_change_exceeded(uint32_t time_us);
   void update_control(float dt_s);
   void process_serial();
+  void process_remote();
+  float remote_speed_ = 0.0f;
+  float remote_turn_ = 0.0f;
+  bool remote_owned_ = false;
+  uint32_t remote_last_ms_ = 0;
   void print_settings() const;
   void print_motor_settings() const;
   void apply_wheel_pi();

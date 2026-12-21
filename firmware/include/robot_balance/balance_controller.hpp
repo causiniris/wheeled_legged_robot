@@ -16,6 +16,10 @@ struct BalanceInput {
   float trim_deg;
   float wheel_speed_rad_s;
   float dt_s;
+  float speed_reference_rad_s;
+  BalanceInput(float pitch, float rate, float trim, float speed, float dt, float reference = 0.0f)
+      : pitch_deg(pitch), pitch_rate_deg_s(rate), trim_deg(trim), wheel_speed_rad_s(speed),
+        dt_s(dt), speed_reference_rad_s(reference) {}
 };
 
 struct BalanceOutput {
