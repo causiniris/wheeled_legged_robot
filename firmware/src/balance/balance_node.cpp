@@ -129,7 +129,7 @@ void BalanceNode::setup() {
                 static_cast<unsigned long>(RIGHT_I2C_HZ / 1000));
   Serial.println("Commands: L/R=voltage test, B/b=left speed +/-, N/n=right speed +/-, M=motor settings");
   Serial.println("A=balance, X=stop, C=calibrate, +/-=trim");
-  Serial.println("Disarmed tuning: 1/0=Kp +/-0.5, 5/4=Ki +/-0.1, 3/2=Kd +/-0.02, V=show zero-speed settings, ?=settings");
+  Serial.println("Disarmed tuning: 1/0=Kp +/-0.5, 5/4=Ki +/-0.1, 3/2=Kd +/-0.02, V=show balance settings, ?=settings");
   if (!Wire.begin(LEFT_I2C_SDA, LEFT_I2C_SCL, LEFT_I2C_HZ) ||
       !Wire1.begin(RIGHT_I2C_SDA, RIGHT_I2C_SCL, RIGHT_I2C_HZ)) {
     latch_fault("I2C initialization"); return;
@@ -232,6 +232,15 @@ void BalanceNode::spin_once() {
   publish_telemetry();
 }
 
+bool BalanceNode::recalibrate() {
+  if (fault_latched_ || !motors_ready_) return false;
+  stop_motors("recalibration");
+  const bool ok = calibrate_imu();
+  if (ok) Serial.println("IMU calibrated. Ready but disarmed.");
+  else Serial.println("IMU calibration failed; motors remain disabled. Send C or A to retry.");
+  return ok;
+}
+
 bool BalanceNode::calibrate_imu() {
   if (!estimator_.calibrate()) return false;
   trim_deg_ = 0.0f;
@@ -277,6 +286,12 @@ void BalanceNode::process_remote() {
   wifi_remote::Command command;
   if (wifi_remote::receive(command)) {
     if (command.kind == 'X') stop_motors("wireless stop");
+    else if (command.kind == 'C') {
+      wifi_remote::calibration(1);
+      const bool ok = recalibrate();
+      wifi_remote::status(armed_, fault_latched_);
+      wifi_remote::calibration(ok ? 2 : 3);
+    }
     else if (command.kind == 'A' && !autotune_guard_ &&
              fabsf(estimator_.pitch_deg() - trim_deg_) <= ARM_PITCH_WARNING_DEG &&
              fabsf(estimator_.rate_deg_s()) <= ARM_RATE_WARNING_DEG_S && can_start()) {

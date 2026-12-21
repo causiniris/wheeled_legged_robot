@@ -19,6 +19,7 @@ class BalanceNode {
   void stop_motors(const char* reason);
   void latch_fault(const char* reason);
   bool calibrate_imu();
+  bool recalibrate();
   bool update_pitch(float dt_s);
   bool pitch_change_exceeded(uint32_t time_us);
   void update_control(float dt_s);

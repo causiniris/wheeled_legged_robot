@@ -22,6 +22,10 @@ foreach ($test in @('balance_behavior_new_test', 'shared_i2c_mt6701_test', 'cali
     if ($LASTEXITCODE -ne 0) { throw "Host test failed: $test" }
 }
 
+$remoteTest = Build-Test 'balance_car_new/remote_speed_test.cpp' @((Join-Path $repo 'firmware/src/balance/balance_controller.cpp'))
+& $remoteTest
+if ($LASTEXITCODE -ne 0) { throw 'Travel PI test failed' }
+
 $sensorTest = Build-Test 'sensor_viewer_test.cpp' @()
 & $sensorTest
 if ($LASTEXITCODE -ne 0) { throw 'Sensor viewer host test failed' }

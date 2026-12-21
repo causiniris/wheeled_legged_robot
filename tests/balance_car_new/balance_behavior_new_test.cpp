@@ -120,6 +120,11 @@ struct BalanceNodeFixture {
     assert(Serial.output.find("motor_pi_edit=1") != std::string::npos);
     assert(Serial.output.find("right_motor_kp=0.029 right_motor_ki=0.039") != std::string::npos);
     assert(node.left_motor_.PID_velocity.P == 0.031f);
+    command_line("@S 0.400 0.000\n");
+    assert(node.controller_.speed_kp == 0.4f && node.controller_.speed_ki == 0);
+    command_line("@S 1.100 0.200\n");
+    assert(node.controller_.speed_kp == 0.4f);
+    command_line("@S 0.310 0.200\n");
     command_line("@< 0.028 0.041\n");
     assert(node.left_motor_.PID_velocity.P == 0.028f && node.left_motor_.PID_velocity.I == 0.041f);
     command_line("@> nan 0.040\n");
@@ -396,10 +401,8 @@ struct BalanceNodeFixture {
     node.right_motor_.shaft_velocity = 32.0f * RIGHT_MOTOR_SIGN;
     for (int i = 0; i < 40; ++i) { node.spin_once(); hostTimeUs += BALANCE_PERIOD_US; }
     assert(node.armed_ && !node.fault_latched_ && hostPins[LEFT_EN] && hostPins[RIGHT_EN]);
-    assert(std::abs(node.controller_.output().speed_lean_deg + 1.0f) < 0.001f);
-    // A 1-degree lean reference contributes Kp * pi/180 volts (about 1.05 V at Kp=60).
-    assert(std::abs(node.controller_.output().voltage_v -
-                    node.controller_.gains.kp * control_math::RAD_PER_DEG) < 0.01f);
+    assert(node.controller_.output().speed_lean_deg == 0);
+    assert(std::abs(node.controller_.output().voltage_v) < 0.01f);
     assert(node.controller_.output().voltage_v < MOTOR_VOLTAGE_LIMIT);
     node.right_motor_.shaft_velocity = std::numeric_limits<float>::quiet_NaN();
     node.spin_once();
@@ -455,8 +458,8 @@ struct BalanceNodeFixture {
     node.left_motor_.shaft_velocity = -4.0f * LEFT_MOTOR_SIGN;
     node.right_motor_.shaft_velocity = -4.0f * RIGHT_MOTOR_SIGN;
     for (int i = 0; i < 40; ++i) { hostTimeUs += BALANCE_PERIOD_US; node.spin_once(); }
-    assert(node.controller_.output().speed_lean_deg > 0.0f);
-    assert(node.controller_.output().voltage_v < 0.0f);
+    assert(node.controller_.output().speed_lean_deg == 0);
+    assert(std::abs(node.controller_.output().voltage_v) < 0.01f);
 
     using namespace control_math;
     assert(fabsf(wrapDeg(181) + 179) < 0.001f);

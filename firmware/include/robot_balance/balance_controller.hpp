@@ -35,6 +35,8 @@ class BalanceController {
   const BalanceOutput& output() const { return output_; }
 
   PidGains gains;
+  float speed_kp = config::SPEED_KP;
+  float speed_ki = config::SPEED_KI;
 
  private:
   friend struct BalanceNodeFixture;

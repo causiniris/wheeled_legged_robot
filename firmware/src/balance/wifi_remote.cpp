@@ -7,6 +7,7 @@
 #include "robot_balance/remote_page.hpp"
 namespace robot_balance { namespace wifi_remote {
 namespace {
+std::atomic<int> cal_state{0}; // idle, calibrating, done, failed
 QueueHandle_t commands = nullptr;
 std::atomic<bool> stopped{false}, armed_state{false}, fault_state{false};
 void serve(void*) {
@@ -15,13 +16,15 @@ void serve(void*) {
   server.on("/status", HTTP_GET, [&]() {
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", String("{\"armed\":") + (armed_state ? "true" : "false") +
-                ",\"fault\":" + (fault_state ? "true" : "false") + "}");
+                ",\"fault\":" + (fault_state ? "true" : "false") + ",\"cal\":" + String(cal_state.load()) + "}");
   });
   server.on("/command", HTTP_POST, [&]() {
     const String body = server.arg("plain");
     if (body == "X") { stopped = true; server.send(200, "text/plain", "stop requested"); return; }
     Command c{}; c.time_ms = millis();
-    if (body == "A") c.kind = 'A';
+    if (cal_state.load() == 1) { server.send(409, "text/plain", "calibrating"); return; }
+    if (body == "C") c.kind = 'C';
+    else if (body == "A") c.kind = 'A';
     else {
       char extra;
       if (sscanf(body.c_str(), "D %f %f %c", &c.speed, &c.turn, &extra) != 2 ||
@@ -39,6 +42,7 @@ void serve(void*) {
   for (;;) { server.handleClient(); vTaskDelay(pdMS_TO_TICKS(2)); }
 }
 }
+void calibration(int state) { cal_state = state; }
 void begin() {
   commands = xQueueCreate(4, sizeof(Command));
   if (!commands) return;
@@ -55,6 +59,6 @@ bool receive(Command& c) {
   if (xQueueReceive(commands, &c, 0) != pdTRUE) return false;
   return millis() - c.time_ms <= 200;
 }
-void status(bool armed, bool fault) { armed_state = armed; fault_state = fault; }
+void status(bool armed, bool fault) { if (armed) cal_state = 0; armed_state = armed; fault_state = fault; }
 } }
 #endif

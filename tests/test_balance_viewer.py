@@ -136,8 +136,20 @@ class BalanceViewerTest(unittest.TestCase):
             buttons = {button.label.get_text(): button for button in fig._balance_buttons}
             buttons["Apply R"]._observers.process("clicked", None)
             self.assertIn("Update firmware", fig.texts[1].get_text())
-            connection.data = (EDITABLE_MOTOR_CFG + "\n" + idle + "\n").encode()
+            connection.data = (EDITABLE_MOTOR_CFG + " body_pi_edit=1\n" + idle + "\n").encode()
             fig._balance_animation._func(0)
+            body_kp, body_ki = fig._wheel_pi_fields["Body"]
+            self.assertEqual((body_kp.text, body_ki.text), ("0.310", "0.200"))
+            body_ki.set_val("0")
+            buttons["Apply Body"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"@S 0.310 0.000\n")
+            connection.data = (idle + " body_kp=0.340 body_ki=0.000\n").encode()
+            fig._balance_animation._func(0)
+            self.assertIn("Body Kp=0.340 Ki=0.000", fig.texts[0].get_text())
+            buttons["Body Kp +"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"@S 0.350 0.000\n")
+            buttons["Body Ki +"]._observers.process("clicked", None)
+            self.assertEqual(connection.sent[-1], b"@S 0.340 0.010\n")
             right_kp, right_ki = fig._wheel_pi_fields["R"]
             self.assertEqual((right_kp.text, right_ki.text), ("0.023", "0.043"))
             right_kp.set_val("nan")

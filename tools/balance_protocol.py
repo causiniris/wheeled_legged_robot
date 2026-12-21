@@ -42,6 +42,7 @@ def parse_motor_config(line):
     config["mode"] = fields["mode"]
     config["current_sense"] = int(fields["current_sense"])
     config["motor_pi_edit"] = fields.get("motor_pi_edit") == "1"
+    config["body_pi_edit"] = fields.get("body_pi_edit") == "1"
     return config
 
 
@@ -61,7 +62,7 @@ def parse_sample(line):
         if fields["guard"] not in ("0", "1"):
             return None
         sample["guard"] = int(fields["guard"])
-    for key in MOTOR_TEST_FIELDS:
+    for key in (*MOTOR_TEST_FIELDS, "body_kp", "body_ki"):
         try:
             value = float(fields[key])
         except (KeyError, ValueError):

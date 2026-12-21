@@ -9,20 +9,20 @@ namespace robot_balance {
 using namespace config;
 
 void BalanceNode::print_settings() const {
-  Serial.printf("Kp=%.2f Ki=%.2f Kd=%.2f speedAssist=1 set=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
-    controller_.gains.kp, controller_.gains.ki, controller_.gains.kd, trim_deg_, IMU_PITCH_AXIS,
+  Serial.printf("Kp=%.2f Ki=%.2f Kd=%.2f speedAssist=%d set=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
+    controller_.gains.kp, controller_.gains.ki, controller_.gains.kd, armed_ && remote_speed_ != 0.0f, trim_deg_, IMU_PITCH_AXIS,
     IMU_PITCH_SIGN, LEFT_MOTOR_SIGN, RIGHT_MOTOR_SIGN);
 }
 void BalanceNode::print_motor_settings() const {
-  char line[320];
+  char line[384];
   const int length = snprintf(line, sizeof(line),
     "MOTOR_CFG mode=voltage current_sense=0 bus_v=%.2f uq_max_v=%.2f driver_max_v=%.2f "
     "poles=%d align_v=%.2f filter_ms=%.1f motor_kp=%.3f motor_ki=%.3f test_max_v=%.2f "
-    "test_ref=%.1f speed_kp=%.2f speed_ki=%.2f lean_deg=%.2f "
-    "right_motor_kp=%.3f right_motor_ki=%.3f motor_pi_edit=1\n",
+    "test_ref=%.1f speed_kp=%.3f speed_ki=%.3f lean_deg=%.2f "
+    "right_motor_kp=%.3f right_motor_ki=%.3f motor_pi_edit=1 body_pi_edit=1\n",
     SUPPLY_VOLTAGE, MOTOR_VOLTAGE_LIMIT, DRIVER_VOLTAGE_LIMIT, POLE_PAIRS, FOC_ALIGN_VOLTAGE,
     1000.0f * WHEEL_VELOCITY_FILTER_S, left_motor_.PID_velocity.P, left_motor_.PID_velocity.I, SPEED_TEST_VOLTAGE_LIMIT,
-    SPEED_TEST_REFERENCE_RAD_S, SPEED_KP, SPEED_KI, MAX_SPEED_LEAN_DEG,
+    SPEED_TEST_REFERENCE_RAD_S, controller_.speed_kp, controller_.speed_ki, MAX_SPEED_LEAN_DEG,
     right_motor_.PID_velocity.P, right_motor_.PID_velocity.I);
   if (length > 0 && length < static_cast<int>(sizeof(line)) && Serial.availableForWrite() >= length) {
     Serial.write(reinterpret_cast<const uint8_t*>(line), length);
@@ -38,9 +38,16 @@ void BalanceNode::apply_wheel_pi() {
   char side, extra;
   float kp, ki;
   if (sscanf(wheel_pi_command_, " %c %f %f %c", &side, &kp, &ki, &extra) != 3 ||
-      (side != '<' && side != '>') || !isfinite(kp) || !isfinite(ki) ||
+      (side != '<' && side != '>' && side != 'S') || !isfinite(kp) || !isfinite(ki) ||
       kp < 0.0f || kp > 1.0f || ki < 0.0f || ki > 1.0f) {
     Serial.println("Wheel PI rejected. Enter Kp and Ki between 0 and 1.");
+    return;
+  }
+  if (side == 'S') {
+    controller_.speed_kp = kp;
+    controller_.speed_ki = ki;
+    controller_.reset();
+    print_motor_settings();
     return;
   }
   BLDCMotor& motor = side == '<' ? left_motor_ : right_motor_;
@@ -147,11 +154,7 @@ void BalanceNode::process_serial() {
       return;
     }
     if (c == 'C' || c == 'c') {
-      if (!fault_latched_ && motors_ready_) {
-        stop_motors("recalibration");
-        if (!calibrate_imu()) Serial.println("IMU calibration failed; motors remain disabled. Send C or A to retry.");
-        else Serial.println("IMU calibrated. Ready but disarmed.");
-      }
+      recalibrate();
       return;
     }
     if (c == '+') trim_deg_ = control_math::clamp(trim_deg_ + 0.1f, -5, 5);
@@ -174,14 +177,15 @@ void BalanceNode::publish_telemetry() {
   last_telemetry_ms_ = now;
   const float test_voltage = test_wheel_ == 1 ? LEFT_MOTOR_SIGN * left_motor_.voltage.q :
                              test_wheel_ == 2 ? RIGHT_MOTOR_SIGN * right_motor_.voltage.q : 0.0f;
-  char line[256];
+  char line[320];
   const int length = snprintf(line, sizeof(line),
-    "ms=%lu pitch=%.2f set=%.2f rate=%.2f wl=%.2f wr=%.2f u=%.2f lean=%.2f A=%d T=%u F=%d kp=%.2f ki=%.2f kd=%.2f imu_us=%lu foc_us=%lu guard=%d speed_ref=%.2f test_u=%.2f\n",
+    "ms=%lu pitch=%.2f set=%.2f rate=%.2f wl=%.2f wr=%.2f u=%.2f lean=%.2f A=%d T=%u F=%d kp=%.2f ki=%.2f kd=%.2f imu_us=%lu foc_us=%lu guard=%d speed_ref=%.2f test_u=%.2f body_kp=%.3f body_ki=%.3f\n",
     static_cast<unsigned long>(now),
     estimator_.pitch_deg(), trim_deg_, estimator_.control_rate_deg_s(),
     LEFT_MOTOR_SIGN * left_motor_.shaft_velocity, RIGHT_MOTOR_SIGN * right_motor_.shaft_velocity,
     controller_.output().voltage_v, controller_.output().speed_lean_deg, armed_, test_wheel_, fault_latched_, controller_.gains.kp, controller_.gains.ki, controller_.gains.kd,
-    static_cast<unsigned long>(estimator_.read_duration_us()), static_cast<unsigned long>(max_foc_gap_us_), autotune_guard_, test_speed_rad_s_, test_voltage);
+    static_cast<unsigned long>(estimator_.read_duration_us()), static_cast<unsigned long>(max_foc_gap_us_), autotune_guard_, armed_ ? remote_speed_ : test_speed_rad_s_, test_voltage,
+    controller_.speed_kp, controller_.speed_ki);
   // Drop telemetry if full; never wait for the UART while balancing.
   if (length > 0 && length < static_cast<int>(sizeof(line)) && Serial.availableForWrite() >= length) {
     Serial.write(reinterpret_cast<const uint8_t*>(line), length);

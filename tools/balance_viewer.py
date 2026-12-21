@@ -53,15 +53,15 @@ def main():
             log.close()
         print(f"Cannot open {port}: {exc}. Close PlatformIO Monitor first.", file=sys.stderr)
         return 1
-    writer = csv.DictWriter(log, fieldnames=(*FIELDS, "guard", *MOTOR_TEST_FIELDS)) if log else None
+    writer = csv.DictWriter(log, fieldnames=(*FIELDS, "guard", *MOTOR_TEST_FIELDS, "body_kp", "body_ki")) if log else None
     if writer:
         writer.writeheader()
     fig, axes = plt.subplots(4, 1, sharex=True, figsize=(11, 9))
     fig.canvas.manager.set_window_title(f"Balance Viewer - {port}")
     fig.subplots_adjust(left=0.09, right=0.98, top=0.97, bottom=0.45, hspace=0.15)
-    groups = (("pitch", "set", "target"), ("rate",), ("u", "test_u"), ("wl", "wr", "speed_ref"))
+    groups = (("pitch", "set", "target", "lean"), ("rate",), ("u", "test_u"), ("wl", "wr", "avg", "speed_ref"))
     labels = ("Pitch (deg)", "Rate (deg/s)", "Uq cmd (V)", "Wheel (rad/s)")
-    line_labels = {"test_u": "test Uq", "speed_ref": "speed reference"}
+    line_labels = {"lean": "speed lean", "avg": "mean", "test_u": "test Uq", "speed_ref": "speed reference"}
     plots = {}
     for axis, keys, label in zip(axes, groups, labels):
         for key in keys:
@@ -69,7 +69,7 @@ def main():
             plots[key], = axis.plot([], [], linestyle=style, label=line_labels.get(key, key))
         axis.set_ylabel(label)
         axis.grid(True, alpha=0.3)
-        axis.legend(loc="upper right")
+        axis.legend(loc="upper right", ncol=2 if len(keys) > 2 else 1, fontsize=8)
     axes[-1].set_xlabel("Time (s)")
     status = fig.text(0.02, 0.266, "Waiting for balance telemetry; startup messages are in terminal.")
     notice = fig.text(0.02, 0.235, "Gains apply only while stopped. FOC alignment moves wheels at reset.", fontsize=9)
@@ -112,7 +112,7 @@ def main():
             f"Speed test +/-{cfg['test_ref']:g} rad/s | Uq +/-{cfg['test_max_v']:.2f} V | "
             f"PI L {cfg['motor_kp']:.3f}/{cfg['motor_ki']:.3f} "
             f"R {cfg['right_motor_kp']:.3f}/{cfg['right_motor_ki']:.3f} | "
-            f"Zero-speed PI {cfg['speed_kp']:.2f}/{cfg['speed_ki']:.2f}"
+            f"Travel PI {cfg['speed_kp']:.3f}/{cfg['speed_ki']:.3f}"
         )
 
     def send(command):
@@ -153,38 +153,51 @@ def main():
         except (serial.SerialException, OSError) as exc:
             notice.set_text(f"Serial send failed: {exc}; cut motor power if necessary.")
 
-    def apply_wheel_pi(side):
-        if motor_config is None:
+    def apply_wheel_pi(side, step=None):
+        live_body = side == "Body" and latest_sample and "body_kp" in latest_sample and "body_ki" in latest_sample
+        if not live_body and motor_config is None:
             notice.set_text("Read motor configuration with MOTOR M before editing.")
             return
-        if not motor_config["motor_pi_edit"]:
-            notice.set_text("Update firmware to edit wheel speed PI.")
+        if not live_body and not motor_config["body_pi_edit" if side == "Body" else "motor_pi_edit"]:
+            notice.set_text("Update firmware to edit this speed PI.")
             return
         if (tuner.active or latest_sample is None or time.monotonic() - last_sample_wall > 1.0
                 or any(latest_sample.get(key) for key in ("A", "T", "F", "guard"))):
-            notice.set_text("Wheel PI edits require fresh telemetry, stopped motors, and no fault.")
+            notice.set_text("Speed PI edits require fresh telemetry, stopped motors, and no fault.")
             return
         try:
-            kp, ki = (float(field.text) for field in wheel_pi_fields[side])
+            if step:
+                index, delta = step
+                values = [latest_sample["body_kp"], latest_sample["body_ki"]] if live_body else [motor_config["speed_kp"], motor_config["speed_ki"]]
+                values[index] = max(0, min(1, values[index] + delta))
+                kp, ki = values
+            else:
+                kp, ki = (float(field.text) for field in wheel_pi_fields[side])
         except ValueError:
             kp = ki = nan
         if not (0.0 <= kp <= 1.0 and 0.0 <= ki <= 1.0):
-            notice.set_text("Enter wheel Kp and Ki between 0 and 1.")
+            notice.set_text("Enter speed Kp and Ki between 0 and 1.")
             return
-        channel = "<" if side == "L" else ">"
+        channel = {"L": "<", "R": ">", "Body": "S"}[side]
         try:
             write_command(f"@{channel} {kp:.3f} {ki:.3f}\n")
-            notice.set_text(f"Sent {side} wheel PI. Waiting for board confirmation.")
+            notice.set_text(f"Sent {side} PI. Waiting for board confirmation.")
         except (serial.SerialException, OSError) as exc:
             notice.set_text(f"Wheel PI send failed: {exc}")
 
     commands = (("START A", "A"), ("STOP X", "X"), ("CAL C", "C"), ("LEFT L", "L"), ("RIGHT R", "R"),
                 ("Kp +", "1"), ("Kp -", "0"), ("Ki +", "5"),
-                ("Ki -", "4"), ("Kd +", "3"), ("Kd -", "2"), ("AUTO PID", "AUTO"))
+                ("Ki -", "4"), ("Kd +", "3"), ("Kd -", "2"), ("AUTO PID", "AUTO"),
+                ("Body Kp +", (0, .01)), ("Body Kp -", (0, -.01)),
+                ("Body Ki +", (1, .01)), ("Body Ki -", (1, -.01)))
     for i, (title, key) in enumerate(commands):
-        rect = (0.02 + (i % 6) * 0.16, 0.085 if i < 6 else 0.02, 0.14, 0.05)
+        row, col = divmod(i, 8)
+        rect = (0.02 + col * 0.121, 0.085 if row == 0 else 0.02, 0.114, 0.05)
         button = Button(fig.add_axes(rect), title, color="lightcoral" if key == "X" else "0.85")
-        button.on_clicked(lambda event, command=key: send(command))
+        if isinstance(key, tuple):
+            button.on_clicked(lambda event, step=key: apply_wheel_pi("Body", step))
+        else:
+            button.on_clicked(lambda event, command=key: send(command))
         buttons.append(button)
     auxiliary_commands = (("MOTOR M", "M"), ("L SPEED +", "B"), ("L SPEED -", "b"),
                           ("R SPEED +", "N"), ("R SPEED -", "n"), ("TRIM +", "+"), ("TRIM -", "-"))
@@ -194,12 +207,12 @@ def main():
         button.on_clicked(lambda event, command=key: send(command))
         buttons.append(button)
     wheel_pi_fields = {}
-    for side, offset in (("L", 0.0), ("R", 0.5)):
+    for side, offset in (("L", 0.0), ("R", 0.32), ("Body", 0.66)):
         wheel_pi_fields[side] = (
-            TextBox(fig.add_axes((0.083 + offset, 0.187, 0.105, 0.033)), f"{side} Kp"),
-            TextBox(fig.add_axes((0.242 + offset, 0.187, 0.095, 0.033)), "Ki"),
+            TextBox(fig.add_axes((0.071 + offset, 0.187, 0.063, 0.033)), f"{side} Kp"),
+            TextBox(fig.add_axes((0.158 + offset, 0.187, 0.06, 0.033)), "Ki"),
         )
-        button = Button(fig.add_axes((0.358 + offset, 0.187, 0.116, 0.033)), f"Apply {side}", color="0.85")
+        button = Button(fig.add_axes((0.225 + offset, 0.187, 0.106, 0.033)), f"Apply {side}", color="0.85")
         button.on_clicked(lambda event, wheel=side: apply_wheel_pi(wheel))
         buttons.append(button)
     capacity = max(100, int(args.seconds * 40))
@@ -232,6 +245,10 @@ def main():
                         key = prefix + gain
                         if motor_config is None or field.text == f"{motor_config[key]:.3f}":
                             field.set_val(f"{config[key]:.3f}")
+                if config["body_pi_edit"]:
+                    for field, key in zip(wheel_pi_fields["Body"], ("speed_kp", "speed_ki")):
+                        field.set_val(f"{config[key]:.3f}")
+                    notice.set_text("Board PI values loaded. Changes reset at reboot.")
                 motor_config = config
                 show_motor_settings()
                 continue
@@ -271,6 +288,10 @@ def main():
             for key in data:
                 if key == "target":
                     value = (sample["set"] + sample["lean"] + 180) % 360 - 180
+                elif key == "avg":
+                    value = (sample["wl"] + sample["wr"]) / 2 if sample["A"] else nan
+                elif key == "speed_ref" and sample["A"] and not sample["T"]:
+                    value = sample.get("speed_ref", nan)
                 elif key in MOTOR_TEST_FIELDS:
                     value = sample.get(key, nan) if sample["T"] else nan
                     if key == "speed_ref" and value == 0.0:
@@ -283,9 +304,15 @@ def main():
                 log.flush()
             if not sample["F"]:
                 fault_status = None
+            body = "Body Kp=-- Ki=--"
+            if "body_kp" in sample and "body_ki" in sample:
+                body = f"Body Kp={sample['body_kp']:.3f} Ki={sample['body_ki']:.3f}"
+            elif motor_config and motor_config["body_pi_edit"]:
+                body = f"Body Kp={motor_config['speed_kp']:.3f} Ki={motor_config['speed_ki']:.3f}"
+            travel = bool(sample["A"] and sample.get("speed_ref", 0))
             status.set_text(fault_status or f"{port} | A={int(sample['A'])} T={int(sample['T'])} F={int(sample['F'])} | "
                             f"Kp={sample['kp']:.2f} Ki={sample['ki']:.2f} Kd={sample['kd']:.2f} | "
-                            f"Trim {sample['set']:+.2f} deg")
+                            f"Trim {sample['set']:+.2f} deg | {body} | Travel PI {'ON' if travel else 'OFF'}")
         if len(pending) > 16384:
             pending.clear()
         if fault_status is None and last_sample_wall is not None and time.monotonic() - last_sample_wall > 1:
