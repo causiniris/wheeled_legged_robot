@@ -9,20 +9,24 @@ namespace robot_balance { namespace wifi_remote {
 namespace {
 std::atomic<int> cal_state{0}; // idle, calibrating, done, failed
 QueueHandle_t commands = nullptr;
-std::atomic<bool> stopped{false}, armed_state{false}, fault_state{false};
+std::atomic<bool> stopped{false}, armed_state{false}, fault_state{false}, ready_state{false};
 void serve(void*) {
   WebServer server(80);
   server.on("/", HTTP_GET, [&]() { server.send_P(200, "text/html; charset=utf-8", REMOTE_PAGE); });
   server.on("/status", HTTP_GET, [&]() {
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", String("{\"armed\":") + (armed_state ? "true" : "false") +
-                ",\"fault\":" + (fault_state ? "true" : "false") + ",\"cal\":" + String(cal_state.load()) + "}");
+                ",\"fault\":" + (fault_state ? "true" : "false") + ",\"cal\":" + String(cal_state.load()) +
+                ",\"ready\":" + (ready_state ? "true" : "false") + "}");
   });
   server.on("/command", HTTP_POST, [&]() {
     const String body = server.arg("plain");
     if (body == "X") { stopped = true; server.send(200, "text/plain", "stop requested"); return; }
     Command c{}; c.time_ms = millis();
     if (cal_state.load() == 1) { server.send(409, "text/plain", "calibrating"); return; }
+    if (fault_state || (!ready_state && !(body == "C" && cal_state == 3))) {
+      server.send(409, "text/plain", "not ready"); return;
+    }
     if (body == "C") c.kind = 'C';
     else if (body == "A") c.kind = 'A';
     else {
@@ -59,6 +63,11 @@ bool receive(Command& c) {
   if (xQueueReceive(commands, &c, 0) != pdTRUE) return false;
   return millis() - c.time_ms <= 200;
 }
-void status(bool armed, bool fault) { if (armed) cal_state = 0; armed_state = armed; fault_state = fault; }
+void status(bool armed, bool fault, bool ready) {
+  if (armed) cal_state = 0;
+  armed_state = armed;
+  fault_state = fault;
+  ready_state = ready && !fault;
+}
 } }
 #endif

@@ -235,15 +235,21 @@ void BalanceNode::spin_once() {
 bool BalanceNode::recalibrate() {
   if (fault_latched_ || !motors_ready_) return false;
   stop_motors("recalibration");
-  const bool ok = calibrate_imu();
+  const bool ok = calibrate_imu(true);
   if (ok) Serial.println("IMU calibrated. Ready but disarmed.");
   else Serial.println("IMU calibration failed; motors remain disabled. Send C or A to retry.");
   return ok;
 }
 
-bool BalanceNode::calibrate_imu() {
-  if (!estimator_.calibrate()) return false;
-  trim_deg_ = 0.0f;
+bool BalanceNode::calibrate_imu(bool manual_calibration) {
+  wifi_remote::status(false, false, false);
+  wifi_remote::calibration(manual_calibration ? 1 : 0);
+  if (!estimator_.calibrate(manual_calibration)) {
+    wifi_remote::calibration(3);
+    return false;
+  }
+  wifi_remote::calibration(manual_calibration ? 2 : 0);
+  trim_deg_ = INITIAL_TRIM_DEG;
   last_control_us_ = estimator_.last_sample_us();
   return true;
 }
@@ -286,12 +292,7 @@ void BalanceNode::process_remote() {
   wifi_remote::Command command;
   if (wifi_remote::receive(command)) {
     if (command.kind == 'X') stop_motors("wireless stop");
-    else if (command.kind == 'C') {
-      wifi_remote::calibration(1);
-      const bool ok = recalibrate();
-      wifi_remote::status(armed_, fault_latched_);
-      wifi_remote::calibration(ok ? 2 : 3);
-    }
+    else if (command.kind == 'C') recalibrate();
     else if (command.kind == 'A' && !autotune_guard_ &&
              fabsf(estimator_.pitch_deg() - trim_deg_) <= ARM_PITCH_WARNING_DEG &&
              fabsf(estimator_.rate_deg_s()) <= ARM_RATE_WARNING_DEG_S && can_start()) {
@@ -301,7 +302,7 @@ void BalanceNode::process_remote() {
       remote_last_ms_ = millis(); remote_speed_ = command.speed; remote_turn_ = command.turn;
     }
   }
-  wifi_remote::status(armed_, fault_latched_);
+  wifi_remote::status(armed_, fault_latched_, motors_ready_ && estimator_.ready());
 }
 
 }  // namespace robot_balance

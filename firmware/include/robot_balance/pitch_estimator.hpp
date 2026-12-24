@@ -18,11 +18,12 @@ struct PitchUpdate {
 class PitchEstimator {
  public:
   bool initialize();
-  bool calibrate();
+  bool calibrate(bool manual_zero = false);
   PitchUpdate update(float dt_s);
   void print_read_diagnostic(const ImuSample& sample) const;
 
   bool ready() const { return ready_; }
+  float zero_deg() const { return zero_deg_; }
   float pitch_deg() const { return pitch_deg_; }
   float rate_deg_s() const { return rate_deg_s_; }
   float control_rate_deg_s() const { return control_rate_deg_s_; }

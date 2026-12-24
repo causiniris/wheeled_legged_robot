@@ -10,7 +10,7 @@ using namespace config;
 
 void BalanceNode::print_settings() const {
   Serial.printf("Kp=%.2f Ki=%.2f Kd=%.2f speedAssist=%d set=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
-    controller_.gains.kp, controller_.gains.ki, controller_.gains.kd, armed_ && remote_speed_ != 0.0f, trim_deg_, IMU_PITCH_AXIS,
+    controller_.gains.kp, controller_.gains.ki, controller_.gains.kd, armed_ && (controller_.speed_kp > 0 || controller_.speed_ki > 0), trim_deg_, IMU_PITCH_AXIS,
     IMU_PITCH_SIGN, LEFT_MOTOR_SIGN, RIGHT_MOTOR_SIGN);
 }
 void BalanceNode::print_motor_settings() const {
@@ -179,13 +179,13 @@ void BalanceNode::publish_telemetry() {
                              test_wheel_ == 2 ? RIGHT_MOTOR_SIGN * right_motor_.voltage.q : 0.0f;
   char line[320];
   const int length = snprintf(line, sizeof(line),
-    "ms=%lu pitch=%.2f set=%.2f rate=%.2f wl=%.2f wr=%.2f u=%.2f lean=%.2f A=%d T=%u F=%d kp=%.2f ki=%.2f kd=%.2f imu_us=%lu foc_us=%lu guard=%d speed_ref=%.2f test_u=%.2f body_kp=%.3f body_ki=%.3f\n",
+    "ms=%lu pitch=%.2f set=%.2f rate=%.2f wl=%.2f wr=%.2f u=%.2f lean=%.2f A=%d T=%u F=%d kp=%.2f ki=%.2f kd=%.2f imu_us=%lu foc_us=%lu guard=%d speed_ref=%.2f test_u=%.2f body_kp=%.3f body_ki=%.3f raw_zero=%.2f\n",
     static_cast<unsigned long>(now),
     estimator_.pitch_deg(), trim_deg_, estimator_.control_rate_deg_s(),
     LEFT_MOTOR_SIGN * left_motor_.shaft_velocity, RIGHT_MOTOR_SIGN * right_motor_.shaft_velocity,
     controller_.output().voltage_v, controller_.output().speed_lean_deg, armed_, test_wheel_, fault_latched_, controller_.gains.kp, controller_.gains.ki, controller_.gains.kd,
     static_cast<unsigned long>(estimator_.read_duration_us()), static_cast<unsigned long>(max_foc_gap_us_), autotune_guard_, armed_ ? remote_speed_ : test_speed_rad_s_, test_voltage,
-    controller_.speed_kp, controller_.speed_ki);
+    controller_.speed_kp, controller_.speed_ki, estimator_.zero_deg());
   // Drop telemetry if full; never wait for the UART while balancing.
   if (length > 0 && length < static_cast<int>(sizeof(line)) && Serial.availableForWrite() >= length) {
     Serial.write(reinterpret_cast<const uint8_t*>(line), length);

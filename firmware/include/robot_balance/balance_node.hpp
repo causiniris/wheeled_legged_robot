@@ -18,7 +18,7 @@ class BalanceNode {
   bool can_start();
   void stop_motors(const char* reason);
   void latch_fault(const char* reason);
-  bool calibrate_imu();
+  bool calibrate_imu(bool manual_calibration = false);
   bool recalibrate();
   bool update_pitch(float dt_s);
   bool pitch_change_exceeded(uint32_t time_us);
@@ -59,7 +59,7 @@ class BalanceNode {
   BLDCDriver3PWM left_driver_{config::LEFT_IN1, config::LEFT_IN2, config::LEFT_IN3, config::LEFT_EN};
   BLDCDriver3PWM right_driver_{config::RIGHT_IN1, config::RIGHT_IN2, config::RIGHT_IN3, config::RIGHT_EN};
 
-  float trim_deg_ = 0.0f;
+  float trim_deg_ = config::INITIAL_TRIM_DEG;
   bool left_linked_ = false;
   bool right_linked_ = false;
   bool motors_ready_ = false;

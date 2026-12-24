@@ -138,14 +138,14 @@ bool PitchEstimator::initialize() {
   warn_data_range(classify_range(s).warning());
   return true;
 }
-bool PitchEstimator::calibrate() {
+bool PitchEstimator::calibrate(bool manual_zero) {
   ready_ = false;
   constexpr int SAMPLES = 300;
   double gyroSum = 0, gyroSquares = 0, sinSum = 0, cosSum = 0;
   float minAngle = 0, maxAngle = 0, firstAngle = 0;
   int accel_count = 0, gyro_count = 0, unusual_norm_count = 0;
   const char* range_warning = nullptr;
-  Serial.println("CALIBRATE: hold the chassis upright with minimal motion for about 2 seconds to set pitch=0.");
+  Serial.println("CALIBRATE: hold the chassis upright with minimal motion for about 2 seconds for gyro calibration.");
   for (int i = 0; i < SAMPLES; ++i) {
     ImuSample s{};
     if (const char* error = read(s)) {
@@ -196,15 +196,16 @@ bool PitchEstimator::calibrate() {
     Serial.printf("CALIBRATION WARNING: gyro std=%.3f dps. Handheld calibration accepted.\n", gyroStd);
   }
   gyro_bias_ = mean;
-  zero_deg_ = atan2f(sinSum, cosSum) / control_math::RAD_PER_DEG;
-  pitch_deg_ = 0;
+  const float measured = atan2f(sinSum, cosSum) / control_math::RAD_PER_DEG;
+  zero_deg_ = manual_zero ? measured : IMU_BOOT_ZERO_DEG;
+  pitch_deg_ = control_math::wrapDeg(measured - zero_deg_);
   rate_deg_s_ = 0;
   control_rate_deg_s_ = 0;
   last_sample_us_ = micros();
   range_warning_sent_ = false;
   ready_ = true;
-  Serial.printf("IMU ready: pitch=0.00 deg, raw_zero=%.2f deg, bias=%.2f deg/s\n",
-                zero_deg_, gyro_bias_ / GYRO_SCALE);
+  Serial.printf("IMU ready: pitch=%.2f deg, raw_zero=%.2f deg, bias=%.2f deg/s\n",
+                pitch_deg_, zero_deg_, gyro_bias_ / GYRO_SCALE);
   return true;
 }
 PitchUpdate PitchEstimator::update(float dt_s) {

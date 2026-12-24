@@ -53,7 +53,7 @@ def main():
             log.close()
         print(f"Cannot open {port}: {exc}. Close PlatformIO Monitor first.", file=sys.stderr)
         return 1
-    writer = csv.DictWriter(log, fieldnames=(*FIELDS, "guard", *MOTOR_TEST_FIELDS, "body_kp", "body_ki")) if log else None
+    writer = csv.DictWriter(log, fieldnames=(*FIELDS, "guard", *MOTOR_TEST_FIELDS, "body_kp", "body_ki", "raw_zero")) if log else None
     if writer:
         writer.writeheader()
     fig, axes = plt.subplots(4, 1, sharex=True, figsize=(11, 9))
@@ -76,6 +76,15 @@ def main():
     motor_settings = fig.text(0.02, 0.359, "Motor configuration unavailable. When stopped, press MOTOR M.", fontsize=9)
     motor_limits = fig.text(0.02, 0.335, "", fontsize=9)
     motor_speed_pi = fig.text(0.02, 0.311, "", fontsize=9)
+    imu_angles = fig.text(0.02, 0.289, "MPU zero (raw_zero): --", fontsize=9, weight="bold", color="#176180")
+    init_label = fig.text(0.98, 0.977, "Waiting for board", ha="right", fontsize=9, weight="bold")
+
+    def show_init(label, color="darkorange"):
+        init_label.set_text(label)
+        init_label.set_color(color)
+        if color != "seagreen":
+            imu_angles.set_text("MPU zero (raw_zero): --")
+
     speed_test_keys = ("B", "b", "N", "n")
     motor_config = None
     buttons = []
@@ -188,7 +197,7 @@ def main():
     commands = (("START A", "A"), ("STOP X", "X"), ("CAL C", "C"), ("LEFT L", "L"), ("RIGHT R", "R"),
                 ("Kp +", "1"), ("Kp -", "0"), ("Ki +", "5"),
                 ("Ki -", "4"), ("Kd +", "3"), ("Kd -", "2"), ("AUTO PID", "AUTO"),
-                ("Body Kp +", (0, .01)), ("Body Kp -", (0, -.01)),
+                ("Body Kp +", (0, .05)), ("Body Kp -", (0, -.05)),
                 ("Body Ki +", (1, .01)), ("Body Ki -", (1, -.01)))
     for i, (title, key) in enumerate(commands):
         row, col = divmod(i, 8)
@@ -231,6 +240,7 @@ def main():
         except (serial.SerialException, OSError) as exc:
             show_motor_settings()
             tuner.cancel("serial disconnected; cut motor power")
+            show_init("Disconnected", "firebrick")
             status.set_text(f"Serial disconnected: {exc}; cut motor power if necessary.")
             notice.set_text(tuner.message)
             return []
@@ -256,8 +266,14 @@ def main():
             if sample is None:
                 if line:
                     print(line, flush=True)
+                    if line.startswith(("V1_06_", "CALIBRATE:", "rst:")):
+                        show_init("Initializing - hold still")
+                        last_sample_wall = latest_sample = fault_status = None
+                    elif line.startswith(("Ready but disarmed", "IMU calibrated.")):
+                        show_init("Initialization complete", "seagreen")
                     encoder_fault = line.startswith("MT6701 ") and ": I2C_" in line
                     if line.startswith(("FAULT:", "CALIBRATION FAILED")) or encoder_fault:
+                        show_init("Fault - check terminal", "firebrick")
                         fault_status = line
                     if encoder_fault or "FAULT" in line or "FAILED" in line or "Cannot start" in line:
                         if tuner.active:
@@ -271,6 +287,10 @@ def main():
                                                             "WARNING: MPU6050 DATA_RANGE:")):
                         notice.set_text(line)
                 continue
+            if sample["F"]:
+                show_init("Fault", "firebrick")
+            else:
+                show_init("Balancing" if sample["A"] else "Wheel test" if sample["T"] else "Initialization complete", "seagreen")
             now = sample["ms"] / 1000.0
             if origin is None or (last_time is not None and now < last_time):
                 origin = now
@@ -278,6 +298,13 @@ def main():
                 for column in data.values():
                     column.clear()
             last_time = now
+            if "raw_zero" in sample and not sample["F"]:
+                zero = sample["raw_zero"]
+                absolute = (zero + sample["pitch"] + 180) % 360 - 180
+                base = (zero + sample["set"] + 180) % 360 - 180
+                imu_angles.set_text(f"MPU zero (raw_zero): {zero:+.2f}°    |    Current angle: {absolute:+.2f}°    |    Zero + Trim: {base:+.2f}°")
+            else:
+                imu_angles.set_text("MPU zero (raw_zero): --")
             last_sample_wall = time.monotonic()
             latest_sample = sample
             show_motor_settings(sample)
@@ -309,7 +336,7 @@ def main():
                 body = f"Body Kp={sample['body_kp']:.3f} Ki={sample['body_ki']:.3f}"
             elif motor_config and motor_config["body_pi_edit"]:
                 body = f"Body Kp={motor_config['speed_kp']:.3f} Ki={motor_config['speed_ki']:.3f}"
-            travel = bool(sample["A"] and sample.get("speed_ref", 0))
+            travel = bool(sample["A"] and (sample.get("body_kp", 0) or sample.get("body_ki", 0)))
             status.set_text(fault_status or f"{port} | A={int(sample['A'])} T={int(sample['T'])} F={int(sample['F'])} | "
                             f"Kp={sample['kp']:.2f} Ki={sample['ki']:.2f} Kd={sample['kd']:.2f} | "
                             f"Trim {sample['set']:+.2f} deg | {body} | Travel PI {'ON' if travel else 'OFF'}")
@@ -317,6 +344,7 @@ def main():
             pending.clear()
         if fault_status is None and last_sample_wall is not None and time.monotonic() - last_sample_wall > 1:
             show_motor_settings()
+            show_init("No recent data", "firebrick")
             status.set_text("Telemetry stale (>1 s): do not rely on display; check serial and cut power if needed.")
         if times:
             for key, line in plots.items():

@@ -37,9 +37,11 @@ static_assert(RIGHT_MOTOR_SIGN * RIGHT_MOTOR_SIGN == 1.0f, "Right sign must be +
 // Upright-loop gains selected in the fixed-leg robot trials.
 // Angle gains use radians. The wheel-speed PI gives a lean correction in degrees.
 constexpr float MAX_ANGLE_KP = 100.0f;
+constexpr float IMU_BOOT_ZERO_DEG = -2.59f;
+constexpr float INITIAL_TRIM_DEG = -0.80f; // Relative to the calibrated IMU zero.
 constexpr float INITIAL_ANGLE_KP = 60.0f, INITIAL_ANGLE_KI = 0.0f, INITIAL_ANGLE_KD = 2.26f;
-constexpr float SPEED_KP = 0.31f; // deg / (wheel rad/s)
-constexpr float SPEED_KI = 0.20f; // deg / wheel rad
+constexpr float SPEED_KP = 0.20f; // deg / (wheel rad/s)
+constexpr float SPEED_KI = 0.00f; // deg / wheel rad
 constexpr float MAX_SPEED_LEAN_DEG = 1.0f;
 constexpr float ARM_PITCH_WARNING_DEG = 8.0f, ARM_RATE_WARNING_DEG_S = 20.0f;
 constexpr float MAX_PITCH_CHANGE_DEG = 90.0f;

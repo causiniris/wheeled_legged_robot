@@ -62,7 +62,7 @@ def parse_sample(line):
         if fields["guard"] not in ("0", "1"):
             return None
         sample["guard"] = int(fields["guard"])
-    for key in (*MOTOR_TEST_FIELDS, "body_kp", "body_ki"):
+    for key in (*MOTOR_TEST_FIELDS, "body_kp", "body_ki", "raw_zero"):
         try:
             value = float(fields[key])
         except (KeyError, ValueError):

@@ -124,7 +124,7 @@ struct BalanceNodeFixture {
     assert(node.controller_.speed_kp == 0.4f && node.controller_.speed_ki == 0);
     command_line("@S 1.100 0.200\n");
     assert(node.controller_.speed_kp == 0.4f);
-    command_line("@S 0.310 0.200\n");
+    command_line("@S 0.200 0.000\n");
     command_line("@< 0.028 0.041\n");
     assert(node.left_motor_.PID_velocity.P == 0.028f && node.left_motor_.PID_velocity.I == 0.041f);
     command_line("@> nan 0.040\n");
@@ -141,7 +141,7 @@ struct BalanceNodeFixture {
     healthySetup();
     setPitchGyro(1310);
     assert(node.estimator_.update(0.005f).valid);
-    assert(std::abs(node.estimator_.pitch_deg() - 0.05f) < 0.001f);
+    assert(std::abs(node.estimator_.pitch_deg() - 2.64f) < 0.001f);
     assert(node.estimator_.rate_deg_s() == 10.0f);
     assert(node.estimator_.control_rate_deg_s() > 0.0f && node.estimator_.control_rate_deg_s() < 5.0f);
     for (int i = 0; i < 20; ++i) assert(node.estimator_.update(0.005f).valid);
@@ -152,10 +152,15 @@ struct BalanceNodeFixture {
     prepareHealthyDevices();
     setAccelPitchDeg(25); // Board mounted at 25 degrees when the body is upright.
     node.setup();
-    assert(node.estimator_.ready_ && !node.driving() && node.estimator_.pitch_deg_ == 0 && node.trim_deg_ == 0);
+    assert(std::abs(node.estimator_.pitch_deg_ - 27.59f) < 0.01f);
+    assert(node.estimator_.zero_deg_ == -2.59f);
+    assert(node.trim_deg_ == -0.80f);
+    command('C');
+    assert(node.estimator_.ready_ && !node.driving() && node.estimator_.pitch_deg_ == 0 && node.trim_deg_ == -0.80f);
     hostTimeUs += 50000; node.spin_once(); // An estimator restart also uses the saved zero.
-    assert(std::abs(node.estimator_.pitch_deg_) < 0.01f);
-    assert(Serial.output.find("pitch=0.00 set=0.00") != std::string::npos);
+    assert(node.estimator_.pitch_deg_ == 0);
+    assert(Serial.output.find("pitch=0.00 set=-0.80") != std::string::npos);
+    assert(Serial.output.find("raw_zero=25.00") != std::string::npos);
     setAccelPitchDeg(35);
     hostTimeUs += 50000; node.spin_once();
     assert(std::abs(node.estimator_.pitch_deg_ - 10) < 0.01f);
@@ -180,10 +185,10 @@ struct BalanceNodeFixture {
     assert(std::abs(node.estimator_.rate_deg_s_ + 10) < 0.01f);
     setImuWord(0x43, 0); setImuWord(0x45, 0); setImuWord(0x47, 0);
 
-    command('+'); assert(std::abs(node.trim_deg_ - 0.1f) < 0.001f);
+    command('+'); assert(std::abs(node.trim_deg_ + 0.70f) < 0.001f);
     setAccelPitchDeg(175);
     command('C');
-    assert(node.estimator_.ready_ && !node.driving() && node.estimator_.pitch_deg_ == 0 && node.trim_deg_ == 0);
+    assert(node.estimator_.ready_ && !node.driving() && node.estimator_.pitch_deg_ == 0 && node.trim_deg_ == -0.80f);
     setAccelPitchDeg(-175);
     hostTimeUs += 5000; node.spin_once();
     assert(node.estimator_.pitch_deg_ > 0 && node.estimator_.pitch_deg_ < 0.2f); // +10 degrees through the wrap.
@@ -376,12 +381,12 @@ struct BalanceNodeFixture {
     setImuWord(0x3B, 11710); setAccelZ(214); setPitchGyro(1310);
     for (int i = 0; i < 20; ++i) { hostTimeUs += BALANCE_PERIOD_US; node.spin_once(); }
     assert(node.armed_ && !node.fault_latched_);
-    assert(std::abs(node.estimator_.pitch_deg_ - 1.0f) < 0.01f);
+    assert(std::abs(node.estimator_.pitch_deg_ - 3.59f) < 0.01f);
     assert(Serial.output.find("pitch-plane acceleration too low") != std::string::npos);
     setPitchGyro(32767);
     hostTimeUs += BALANCE_PERIOD_US; node.spin_once();
     assert(node.armed_ && !node.fault_latched_ && node.estimator_.rate_deg_s_ == 0.0f);
-    assert(std::abs(node.estimator_.pitch_deg_ - 1.0f) < 0.01f);
+    assert(std::abs(node.estimator_.pitch_deg_ - 3.59f) < 0.01f);
 
     healthySetup(); command('A'); setPitchGyro(32767);
     hostTimeUs += BALANCE_PERIOD_US; node.spin_once();
@@ -395,24 +400,25 @@ struct BalanceNodeFixture {
 
     healthySetup(); command('A'); hostTimeUs += MAX_CONTROL_GAP_US + 1; node.spin_once();
     assert(node.fault_latched_ && !node.armed_ && !hostPins[LEFT_EN] && !hostPins[RIGHT_EN]);
+    const auto set_pitch = [](float angle) {
+      node.estimator_.pitch_deg_ = angle;
+      setAccelPitchDeg(angle + node.estimator_.zero_deg_);
+    };
     healthySetup(); command('V'); command('A');
+    set_pitch(node.trim_deg_); // Isolate wheel feedback at the target pitch.
     hostTimeUs += BALANCE_PERIOD_US;
     node.left_motor_.shaft_velocity = 31.0f * LEFT_MOTOR_SIGN;
     node.right_motor_.shaft_velocity = 32.0f * RIGHT_MOTOR_SIGN;
     for (int i = 0; i < 40; ++i) { node.spin_once(); hostTimeUs += BALANCE_PERIOD_US; }
     assert(node.armed_ && !node.fault_latched_ && hostPins[LEFT_EN] && hostPins[RIGHT_EN]);
-    assert(node.controller_.output().speed_lean_deg == 0);
-    assert(std::abs(node.controller_.output().voltage_v) < 0.01f);
+    assert(node.controller_.output().speed_lean_deg == -1.0f);
+    assert(node.controller_.output().voltage_v > 0.0f);
     assert(node.controller_.output().voltage_v < MOTOR_VOLTAGE_LIMIT);
     node.right_motor_.shaft_velocity = std::numeric_limits<float>::quiet_NaN();
     node.spin_once();
     assert(node.fault_latched_ && !node.driving() && !hostPins[LEFT_EN] && !hostPins[RIGHT_EN]);
     assert(Serial.output.find("FAULT: invalid wheel speed") != std::string::npos);
-    const auto set_pitch = [](float angle) {
-      node.estimator_.pitch_deg_ = angle;
-      setAccelPitchDeg(angle);
-    };
-    healthySetup(); command('A');
+    healthySetup(); set_pitch(0); command('A');
     for (float angle : {45.0f, 90.0f}) {
       set_pitch(angle);
       hostTimeUs += BALANCE_PERIOD_US; node.spin_once();
@@ -445,21 +451,23 @@ struct BalanceNodeFixture {
     for (float angle : {2.0f, -2.0f}) {
       healthySetup(); command('A');
       assert(node.controller_.output().voltage_v == 0.0f);
-      set_pitch(angle);
+      set_pitch(node.trim_deg_ + angle);
       hostTimeUs += BALANCE_PERIOD_US; node.spin_once();
       node.spin_once();
       const float voltage = node.controller_.output().voltage_v;
       assert(voltage * angle > 0 && std::abs(voltage) > 1.5f);
       assert(node.left_motor_.target == -voltage && node.right_motor_.target == voltage);
       if (angle > 0.0f) forward_voltage = voltage;
-      else assert(std::abs(voltage + forward_voltage) < 1e-5f);
+      // Allow sub-millivolt rounding from simulated accelerometer samples and angle wrapping.
+      else assert(std::abs(voltage + forward_voltage) < 0.0001f);
     }
     healthySetup(); command('A');
+    set_pitch(node.trim_deg_);
     node.left_motor_.shaft_velocity = -4.0f * LEFT_MOTOR_SIGN;
     node.right_motor_.shaft_velocity = -4.0f * RIGHT_MOTOR_SIGN;
     for (int i = 0; i < 40; ++i) { hostTimeUs += BALANCE_PERIOD_US; node.spin_once(); }
-    assert(node.controller_.output().speed_lean_deg == 0);
-    assert(std::abs(node.controller_.output().voltage_v) < 0.01f);
+    assert(node.controller_.output().speed_lean_deg > 0.0f);
+    assert(node.controller_.output().voltage_v < 0.0f);
 
     using namespace control_math;
     assert(fabsf(wrapDeg(181) + 179) < 0.001f);
