@@ -5,9 +5,13 @@
 namespace robot_balance {
 
 struct PidGains {
+#ifdef ROBOT_LQR
+  float kp = 0, ki = 0, kd = 0;
+#else
   float kp = config::INITIAL_ANGLE_KP;
   float ki = config::INITIAL_ANGLE_KI;
   float kd = config::INITIAL_ANGLE_KD;
+#endif
 };
 
 struct BalanceInput {
@@ -35,8 +39,14 @@ class BalanceController {
   const BalanceOutput& output() const { return output_; }
 
   PidGains gains;
+#ifdef ROBOT_LQR
+  // Retain the serial schema, reporting zero for inactive PID gains.
+  float speed_kp = 0.0f;
+  float speed_ki = 0.0f;
+#else
   float speed_kp = config::SPEED_KP;
   float speed_ki = config::SPEED_KI;
+#endif
 
  private:
   friend struct BalanceNodeFixture;

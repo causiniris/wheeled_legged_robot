@@ -9,9 +9,14 @@ namespace robot_balance {
 using namespace config;
 
 void BalanceNode::print_settings() const {
+#ifdef ROBOT_LQR
+  Serial.printf("LQR zero speed, trim=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
+                trim_deg_, IMU_PITCH_AXIS, IMU_PITCH_SIGN, LEFT_MOTOR_SIGN, RIGHT_MOTOR_SIGN);
+#else
   Serial.printf("Kp=%.2f Ki=%.2f Kd=%.2f speedAssist=%d set=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
     controller_.gains.kp, controller_.gains.ki, controller_.gains.kd, armed_ && (controller_.speed_kp > 0 || controller_.speed_ki > 0), trim_deg_, IMU_PITCH_AXIS,
     IMU_PITCH_SIGN, LEFT_MOTOR_SIGN, RIGHT_MOTOR_SIGN);
+#endif
 }
 void BalanceNode::print_motor_settings() const {
   char line[384];
@@ -19,7 +24,12 @@ void BalanceNode::print_motor_settings() const {
     "MOTOR_CFG mode=voltage current_sense=0 bus_v=%.2f uq_max_v=%.2f driver_max_v=%.2f "
     "poles=%d align_v=%.2f filter_ms=%.1f motor_kp=%.3f motor_ki=%.3f test_max_v=%.2f "
     "test_ref=%.1f speed_kp=%.3f speed_ki=%.3f lean_deg=%.2f "
-    "right_motor_kp=%.3f right_motor_ki=%.3f motor_pi_edit=1 body_pi_edit=1\n",
+    "right_motor_kp=%.3f right_motor_ki=%.3f motor_pi_edit=1 "
+#ifdef ROBOT_LQR
+    "body_pi_edit=0\n",
+#else
+    "body_pi_edit=1\n",
+#endif
     SUPPLY_VOLTAGE, MOTOR_VOLTAGE_LIMIT, DRIVER_VOLTAGE_LIMIT, POLE_PAIRS, FOC_ALIGN_VOLTAGE,
     1000.0f * WHEEL_VELOCITY_FILTER_S, left_motor_.PID_velocity.P, left_motor_.PID_velocity.I, SPEED_TEST_VOLTAGE_LIMIT,
     SPEED_TEST_REFERENCE_RAD_S, controller_.speed_kp, controller_.speed_ki, MAX_SPEED_LEAN_DEG,
@@ -44,10 +54,14 @@ void BalanceNode::apply_wheel_pi() {
     return;
   }
   if (side == 'S') {
+#ifdef ROBOT_LQR
+    Serial.println("Body PI unavailable in LQR mode.");
+#else
     controller_.speed_kp = kp;
     controller_.speed_ki = ki;
     controller_.reset();
     print_motor_settings();
+#endif
     return;
   }
   BLDCMotor& motor = side == '<' ? left_motor_ : right_motor_;
@@ -109,12 +123,17 @@ void BalanceNode::process_serial() {
       continue;
     }
     if (c == 'H') {
+#ifdef ROBOT_LQR
+      if (!driving()) Serial.println("PID autotune unavailable in LQR mode.");
+      continue;
+#else
       if (!fault_latched_ && (autotune_guard_ || (!driving() && motors_ready_ && estimator_.ready()))) {
         if (!autotune_guard_) Serial.println("AUTOTUNE GUARD ON");
         autotune_guard_ = true;
         last_autotune_heartbeat_ms_ = millis();
       }
       continue;
+#endif
     }
     if (c == '\n' || c == '\r' || c == ' ') continue;
     if (driving()) continue; // Only X and the heartbeat are accepted while driving.
@@ -131,6 +150,13 @@ void BalanceNode::process_serial() {
           return;
         }
       }
+#ifdef ROBOT_LQR
+      if (fabsf(control_math::wrapDeg(estimator_.pitch_deg() - trim_deg_)) > ARM_PITCH_WARNING_DEG ||
+          fabsf(estimator_.rate_deg_s()) > ARM_RATE_WARNING_DEG_S) {
+        Serial.println("LQR start rejected: hold upright and still.");
+        return;
+      }
+#endif
       if (can_start()) {
         Serial.println("BALANCE ARMED; X stops.");
         left_motor_.enable(); right_motor_.enable(); armed_ = true;
@@ -159,12 +185,14 @@ void BalanceNode::process_serial() {
     }
     if (c == '+') trim_deg_ = control_math::clamp(trim_deg_ + 0.1f, -5, 5);
     else if (c == '-') trim_deg_ = control_math::clamp(trim_deg_ - 0.1f, -5, 5);
+#ifndef ROBOT_LQR
     else if (c == '1') controller_.gains.kp = fminf(MAX_ANGLE_KP, controller_.gains.kp + 0.5f);
     else if (c == '0') controller_.gains.kp = fmaxf(0.0f, controller_.gains.kp - 0.5f);
     else if (c == '3') controller_.gains.kd = fminf(5.0f, controller_.gains.kd + 0.02f);
     else if (c == '2') controller_.gains.kd = fmaxf(0.0f, controller_.gains.kd - 0.02f);
     else if (c == '5') controller_.gains.ki = fminf(10.0f, controller_.gains.ki + 0.1f);
     else if (c == '4') controller_.gains.ki = fmaxf(0.0f, controller_.gains.ki - 0.1f);
+#endif
     else if (c != '?' && c != 'V' && c != 'v') continue;
     print_settings();
     return; // At most one reply per control iteration.

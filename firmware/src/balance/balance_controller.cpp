@@ -6,6 +6,16 @@ namespace robot_balance {
 using namespace config;
 
 BalanceOutput BalanceController::update(const BalanceInput& input) {
+#ifdef ROBOT_LQR
+  // Fixed legs, no slip: absolute wheel rate = shaft rate + body rate.
+  // Common Uq = -Kx, x = [axle speed (m/s), pitch (rad), pitch rate (rad/s)].
+  static_assert(BALANCE_PERIOD_US == 5000, "Redesign LQR for the selected period");
+  const float theta = control_math::wrapDeg(input.pitch_deg - input.trim_deg) * control_math::RAD_PER_DEG;
+  const float rate = input.pitch_rate_deg_s * control_math::RAD_PER_DEG;
+  const float speed = 0.0425f * (input.wheel_speed_rad_s + rate);
+  const float voltage = 9.997018f * speed + 72.999945f * theta + 7.935527f * rate;
+  output_.voltage_v = control_math::clamp(voltage, -MOTOR_VOLTAGE_LIMIT, MOTOR_VOLTAGE_LIMIT);
+#else
   filtered_speed_rad_s_ += input.dt_s / (0.10f + input.dt_s) *
                            (input.wheel_speed_rad_s - filtered_speed_rad_s_);
   // Zero reference requests zero wheel speed, including after button release.
@@ -15,6 +25,7 @@ BalanceOutput BalanceController::update(const BalanceInput& input) {
   output_.voltage_v = control_math::voltagePid(
     input.pitch_deg, input.trim_deg + output_.speed_lean_deg, input.pitch_rate_deg_s,
     gains.kp, gains.ki, gains.kd, input.dt_s, MOTOR_VOLTAGE_LIMIT, angle_integral_);
+#endif
   return output_;
 }
 

@@ -279,6 +279,12 @@ bool BalanceNode::pitch_change_exceeded(uint32_t time_us) {
 }
 
 void BalanceNode::update_control(float dt_s) {
+#ifdef ROBOT_LQR
+  if (fabsf(control_math::wrapDeg(estimator_.pitch_deg() - trim_deg_)) >= 20.0f) {
+    latch_fault("LQR pitch outside operating range");
+    return;
+  }
+#endif
   const float wheel_speed_rad_s = 0.5f * (LEFT_MOTOR_SIGN * left_motor_.shaft_velocity +
                                          RIGHT_MOTOR_SIGN * right_motor_.shaft_velocity);
   const BalanceOutput output = controller_.update({
