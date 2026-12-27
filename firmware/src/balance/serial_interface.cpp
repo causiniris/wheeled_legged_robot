@@ -4,13 +4,18 @@
 
 #include "robot_balance/config.hpp"
 #include "robot_balance/control_math.hpp"
+#include "robot_balance/wifi_remote.hpp"
 
 namespace robot_balance {
 using namespace config;
 
 void BalanceNode::print_settings() const {
 #ifdef ROBOT_LQR
+#ifdef ROBOT_WIFI_REMOTE
+  Serial.printf("LQR Wi-Fi, trim=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
+#else
   Serial.printf("LQR zero speed, trim=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
+#endif
                 trim_deg_, IMU_PITCH_AXIS, IMU_PITCH_SIGN, LEFT_MOTOR_SIGN, RIGHT_MOTOR_SIGN);
 #else
   Serial.printf("Kp=%.2f Ki=%.2f Kd=%.2f speedAssist=%d set=%.2f axis=%c signs=%.0f/%.0f/%.0f\n",
@@ -95,6 +100,13 @@ void BalanceNode::start_wheel_test(uint8_t wheel, float speed_reference_rad_s) {
   motor.enable();
 }
 
+void BalanceNode::adjust_trim(char key) {
+  if (test_wheel_ || fault_latched_ || autotune_guard_) return;
+  const int delta = key == 'J' ? -1 : key == 'K' ? 1 : key == '-' ? -10 : 10;
+  const float ticks = roundf(trim_deg_ * 100.0f) + delta;
+  trim_deg_ = control_math::clamp(ticks, -500.0f, 500.0f) / 100.0f;
+}
+
 void BalanceNode::process_serial() {
   // Bound serial work; no readString()/parseFloat() or unbounded serial draining.
   for (int n = 0; n < 16 && Serial.available() > 0; ++n) {
@@ -136,7 +148,15 @@ void BalanceNode::process_serial() {
 #endif
     }
     if (c == '\n' || c == '\r' || c == ' ') continue;
-    if (driving()) continue; // Only X and the heartbeat are accepted while driving.
+#ifdef ROBOT_LQR
+    // '=' is the unshifted '+' key. Telemetry reports set without blocking FOC.
+    if ((c == '+' || c == '=' || c == '-' || c == 'J' || c == 'K' || c == 'j' || c == 'k') && !fault_latched_ && !autotune_guard_ && !test_wheel_) {
+      adjust_trim(c == 'j' ? 'J' : c == 'k' ? 'K' : c);
+      if (!armed_) print_settings();
+      continue;
+    }
+#endif
+    if (driving()) continue;
     if (c == 'Q' && autotune_guard_) {
       autotune_guard_ = false;
       Serial.println("AUTOTUNE GUARD OFF");
@@ -183,17 +203,19 @@ void BalanceNode::process_serial() {
       recalibrate();
       return;
     }
+#ifndef ROBOT_LQR
     if (c == '+') trim_deg_ = control_math::clamp(trim_deg_ + 0.1f, -5, 5);
     else if (c == '-') trim_deg_ = control_math::clamp(trim_deg_ - 0.1f, -5, 5);
-#ifndef ROBOT_LQR
     else if (c == '1') controller_.gains.kp = fminf(MAX_ANGLE_KP, controller_.gains.kp + 0.5f);
     else if (c == '0') controller_.gains.kp = fmaxf(0.0f, controller_.gains.kp - 0.5f);
     else if (c == '3') controller_.gains.kd = fminf(5.0f, controller_.gains.kd + 0.02f);
     else if (c == '2') controller_.gains.kd = fmaxf(0.0f, controller_.gains.kd - 0.02f);
     else if (c == '5') controller_.gains.ki = fminf(10.0f, controller_.gains.ki + 0.1f);
     else if (c == '4') controller_.gains.ki = fmaxf(0.0f, controller_.gains.ki - 0.1f);
-#endif
     else if (c != '?' && c != 'V' && c != 'v') continue;
+#else
+    if (c != '?' && c != 'V' && c != 'v') continue;
+#endif
     print_settings();
     return; // At most one reply per control iteration.
   }
@@ -203,6 +225,12 @@ void BalanceNode::publish_telemetry() {
   const uint32_t now = millis();
   if (now - last_telemetry_ms_ < TELEMETRY_PERIOD_MS) return;
   last_telemetry_ms_ = now;
+#ifdef ROBOT_WIFI_REMOTE
+  wifi_remote::publish({estimator_.pitch_deg(), trim_deg_, estimator_.zero_deg(),
+                        0.5f * (LEFT_MOTOR_SIGN * left_motor_.shaft_velocity +
+                                RIGHT_MOTOR_SIGN * right_motor_.shaft_velocity),
+                        remote_speed_, remote_turn_});
+#endif
   const float test_voltage = test_wheel_ == 1 ? LEFT_MOTOR_SIGN * left_motor_.voltage.q :
                              test_wheel_ == 2 ? RIGHT_MOTOR_SIGN * right_motor_.voltage.q : 0.0f;
   char line[320];

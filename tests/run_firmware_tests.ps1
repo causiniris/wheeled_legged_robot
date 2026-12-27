@@ -26,6 +26,14 @@ $lqrTest = Build-Test 'balance_car_new/lqr_test.cpp' ($balanceUnits + @('-DROBOT
 & $lqrTest
 if ($LASTEXITCODE -ne 0) { throw 'LQR test failed' }
 
+foreach ($mode in @('pid', 'lqr')) {
+    $wifiUnits = $balanceUnits + @('-DROBOT_WIFI_REMOTE')
+    if ($mode -eq 'lqr') { $wifiUnits += '-DROBOT_LQR' }
+    $wifiTest = Build-Test 'balance_car_new/wifi_balance_test.cpp' $wifiUnits "-$mode"
+    & $wifiTest
+    if ($LASTEXITCODE -ne 0) { throw "Wi-Fi balance test failed: $mode" }
+}
+
 $remoteTest = Build-Test 'balance_car_new/remote_speed_test.cpp' @((Join-Path $repo 'firmware/src/balance/balance_controller.cpp'))
 & $remoteTest
 if ($LASTEXITCODE -ne 0) { throw 'Travel PI test failed' }

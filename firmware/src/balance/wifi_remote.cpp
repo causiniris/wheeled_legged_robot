@@ -9,15 +9,35 @@ namespace robot_balance { namespace wifi_remote {
 namespace {
 std::atomic<int> cal_state{0}; // idle, calibrating, done, failed
 QueueHandle_t commands = nullptr;
+QueueHandle_t latest = nullptr;
+std::atomic<bool> remote_state{false};
+#ifdef ROBOT_LQR
+constexpr const char* mode = "LQR";
+#else
+constexpr const char* mode = "PID";
+#endif
 std::atomic<bool> stopped{false}, armed_state{false}, fault_state{false}, ready_state{false};
 void serve(void*) {
   WebServer server(80);
-  server.on("/", HTTP_GET, [&]() { server.send_P(200, "text/html; charset=utf-8", REMOTE_PAGE); });
+  server.on("/", HTTP_GET, [&]() {
+    server.sendHeader("Cache-Control", "no-store");
+    server.send_P(200, "text/html; charset=utf-8", REMOTE_PAGE);
+  });
   server.on("/status", HTTP_GET, [&]() {
     server.sendHeader("Cache-Control", "no-store");
-    server.send(200, "application/json", String("{\"armed\":") + (armed_state ? "true" : "false") +
-                ",\"fault\":" + (fault_state ? "true" : "false") + ",\"cal\":" + String(cal_state.load()) +
-                ",\"ready\":" + (ready_state ? "true" : "false") + "}");
+    Readings r{};
+    const bool valid = xQueuePeek(latest, &r, 0) == pdTRUE;
+    char json[320];
+    const int n = snprintf(json, sizeof(json),
+        "{\"mode\":\"%s\",\"armed\":%s,\"remote\":%s,\"fault\":%s,\"cal\":%d,\"ready\":%s,"
+        "\"valid\":%s,\"pitch\":%.2f,\"trim\":%.2f,\"zero\":%.2f,\"wheel\":%.2f,\"target\":%.2f,\"turn\":%.2f}",
+        mode, armed_state ? "true" : "false", remote_state ? "true" : "false",
+        fault_state ? "true" : "false", cal_state.load(), ready_state ? "true" : "false",
+        valid ? "true" : "false", r.pitch_deg, r.trim_deg, r.zero_deg, r.wheel_rad_s, r.target_rad_s, r.turn_v);
+    if (n < 0 || n >= static_cast<int>(sizeof(json))) {
+      server.send(500, "text/plain", "status overflow"); return;
+    }
+    server.send(200, "application/json", json);
   });
   server.on("/command", HTTP_POST, [&]() {
     const String body = server.arg("plain");
@@ -27,7 +47,11 @@ void serve(void*) {
     if (fault_state || (!ready_state && !(body == "C" && cal_state == 3))) {
       server.send(409, "text/plain", "not ready"); return;
     }
-    if (body == "C") c.kind = 'C';
+    if (body == "H") c.kind = 'H';  // Neutral heartbeat, no direction payload.
+#ifdef ROBOT_LQR
+    else if (body == "+" || body == "-" || body == "J" || body == "K") c.kind = body.c_str()[0];
+#endif
+    else if (body == "C") c.kind = 'C';
     else if (body == "A") c.kind = 'A';
     else {
       char extra;
@@ -37,7 +61,9 @@ void serve(void*) {
       }
       c.kind = 'D';
     }
-    if (stopped || xQueueSend(commands, &c, 0) != pdTRUE) {
+    const bool driving_command = c.kind == 'D' || c.kind == 'H';
+    if ((driving_command && !remote_state) || ((c.kind == 'A' || c.kind == 'C') && armed_state) ||
+        stopped || xQueueSend(commands, &c, 0) != pdTRUE) {
       server.send(409, "text/plain", "retry"); return;
     }
     server.send(202, "text/plain", "queued");
@@ -47,9 +73,13 @@ void serve(void*) {
 }
 }
 void calibration(int state) { cal_state = state; }
+void publish(const Readings& readings) {
+  if (latest) xQueueOverwrite(latest, &readings);
+}
 void begin() {
   commands = xQueueCreate(4, sizeof(Command));
-  if (!commands) return;
+  latest = xQueueCreate(1, sizeof(Readings));
+  if (!commands || !latest) return;
   WiFi.mode(WIFI_AP);
   // One station only; change this password before use in a shared space.
   if (!WiFi.softAP("WheelLegged-Robot", "robot3215", 6, false, 1)) return;
@@ -61,10 +91,11 @@ bool receive(Command& c) {
     xQueueReset(commands); c = {'X', 0, 0, millis()}; return true;
   }
   if (xQueueReceive(commands, &c, 0) != pdTRUE) return false;
-  return millis() - c.time_ms <= 200;
+  return millis() - c.time_ms <= COMMAND_TTL_MS;
 }
-void status(bool armed, bool fault, bool ready) {
+void status(bool armed, bool fault, bool ready, bool remote) {
   if (armed) cal_state = 0;
+  remote_state = remote;
   armed_state = armed;
   fault_state = fault;
   ready_state = ready && !fault;

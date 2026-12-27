@@ -23,6 +23,7 @@ class BalanceNode {
   bool update_pitch(float dt_s);
   bool pitch_change_exceeded(uint32_t time_us);
   void update_control(float dt_s);
+  void adjust_trim(char key);
   void process_serial();
   void process_remote();
   float remote_speed_ = 0.0f;

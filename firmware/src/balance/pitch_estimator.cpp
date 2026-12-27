@@ -197,7 +197,13 @@ bool PitchEstimator::calibrate(bool manual_zero) {
   }
   gyro_bias_ = mean;
   const float measured = atan2f(sinSum, cosSum) / control_math::RAD_PER_DEG;
+#ifdef ROBOT_LQR
+  // CAL refreshes gyro bias but must not redefine gravity as the current pose.
+  (void)manual_zero;
+  zero_deg_ = IMU_BOOT_ZERO_DEG;
+#else
   zero_deg_ = manual_zero ? measured : IMU_BOOT_ZERO_DEG;
+#endif
   pitch_deg_ = control_math::wrapDeg(measured - zero_deg_);
   rate_deg_s_ = 0;
   control_rate_deg_s_ = 0;

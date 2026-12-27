@@ -129,7 +129,11 @@ void BalanceNode::setup() {
                 static_cast<unsigned long>(RIGHT_I2C_HZ / 1000));
   Serial.println("Commands: L/R=voltage test, B/b=left speed +/-, N/n=right speed +/-, M=motor settings");
   Serial.println("A=balance, X=stop, C=calibrate, +/-=trim");
+#ifdef ROBOT_LQR
+  Serial.println("LQR: = or + / - adjust 0.1 deg, J/K -/+0.01 deg while balancing; V=settings");
+#else
   Serial.println("Disarmed tuning: 1/0=Kp +/-0.5, 5/4=Ki +/-0.1, 3/2=Kd +/-0.02, V=show balance settings, ?=settings");
+#endif
   if (!Wire.begin(LEFT_I2C_SDA, LEFT_I2C_SCL, LEFT_I2C_HZ) ||
       !Wire1.begin(RIGHT_I2C_SDA, RIGHT_I2C_SCL, RIGHT_I2C_HZ)) {
     latch_fault("I2C initialization"); return;
@@ -281,7 +285,7 @@ bool BalanceNode::pitch_change_exceeded(uint32_t time_us) {
 void BalanceNode::update_control(float dt_s) {
 #ifdef ROBOT_LQR
   if (fabsf(control_math::wrapDeg(estimator_.pitch_deg() - trim_deg_)) >= 20.0f) {
-    latch_fault("LQR pitch outside operating range");
+    stop_motors("tilt limit; hold upright and press A to restart");
     return;
   }
 #endif
@@ -293,22 +297,36 @@ void BalanceNode::update_control(float dt_s) {
 }
 
 void BalanceNode::process_remote() {
-  if (remote_owned_ && millis() - remote_last_ms_ > 500)
-    stop_motors("wireless heartbeat timeout");
+  if (remote_owned_) {
+    const uint32_t age = millis() - remote_last_ms_;
+    if (age > wifi_remote::HEARTBEAT_TIMEOUT_MS) {
+      stop_motors("wireless heartbeat timeout");
+    } else if (age > wifi_remote::COMMAND_TTL_MS) {
+      // Do not keep driving on a stale direction while waiting for a heartbeat.
+      remote_speed_ = remote_turn_ = 0.0f;
+    }
+  }
   wifi_remote::Command command;
   if (wifi_remote::receive(command)) {
     if (command.kind == 'X') stop_motors("wireless stop");
-    else if (command.kind == 'C') recalibrate();
+#ifdef ROBOT_LQR
+    else if ((command.kind == '+' || command.kind == '-' || command.kind == 'J' || command.kind == 'K') && motors_ready_ && estimator_.ready())
+      adjust_trim(command.kind);
+#endif
+    else if (command.kind == 'C' && !driving()) recalibrate();
     else if (command.kind == 'A' && !autotune_guard_ &&
-             fabsf(estimator_.pitch_deg() - trim_deg_) <= ARM_PITCH_WARNING_DEG &&
+             fabsf(control_math::wrapDeg(estimator_.pitch_deg() - trim_deg_)) <= ARM_PITCH_WARNING_DEG &&
              fabsf(estimator_.rate_deg_s()) <= ARM_RATE_WARNING_DEG_S && can_start()) {
-      left_motor_.enable(); right_motor_.enable(); armed_ = true;
+      remote_speed_ = remote_turn_ = 0.0f;
       remote_owned_ = true; remote_last_ms_ = millis();
-    } else if (command.kind == 'D' && remote_owned_ && armed_) {
-      remote_last_ms_ = millis(); remote_speed_ = command.speed; remote_turn_ = command.turn;
+      left_motor_.enable(); right_motor_.enable(); armed_ = true;
+    } else if (remote_owned_ && armed_ && (command.kind == 'H' || command.kind == 'D')) {
+      remote_last_ms_ = command.time_ms;
+      remote_speed_ = command.kind == 'D' ? command.speed : 0.0f;
+      remote_turn_ = command.kind == 'D' ? command.turn : 0.0f;
     }
   }
-  wifi_remote::status(armed_, fault_latched_, motors_ready_ && estimator_.ready());
+  wifi_remote::status(armed_, fault_latched_, motors_ready_ && estimator_.ready(), remote_owned_);
 }
 
 }  // namespace robot_balance

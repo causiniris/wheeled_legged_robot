@@ -18,6 +18,10 @@ pio run -e balance_car_lqr
 
 串口波特率 115200，发送 `?` 确认显示 `LQR zero speed`。当前 X 轴配置与历史 Z 轴记录有差异，闭环前需核对安装方向、轮向和 Trim。约 2° 初倾平衡的实车记录来自 PD，LQR 增益待实车验证。详见[控制律与串口命令](docs/LQR.md)。
 
+## Wi-Fi 版 LQR
+
+在项目根目录执行 `pio run -e balance_car_lqr_wifi`。该环境复用 Wi-Fi 网页和驱动，用三状态 LQR 直接计算平衡电压。浏览器连接热点后打开 [遥控面板](http://192.168.4.1/)，核对标题 **Wi-Fi · LQR**。详见[操作及零速排查](docs/WIFI_REMOTE.md)。
+
 ## 默认 PD 固件构建与调试
 
 在工程根目录执行。编译默认选择平衡固件，烧录时建议显式指定环境。
@@ -33,6 +37,8 @@ pio run -e balance_car_lqr
 | --- | --- |
 | balance_car_new | 双轮平衡，默认构建 |
 | balance_car_lqr | 固定腿、零速 LQR 实验固件，串口控制 |
+| balance_car_lqr_wifi | Wi-Fi 遥控，三状态 LQR 平衡 |
+| balance_car_wifi | 原 Wi-Fi 速度 PI 和直立 PID，供对照 |
 | sensor_viewer | 双 MT6701 和 IMU 只读诊断 |
 | dual_motor_test_new | 双轮驱动独立验证 |
 | driver_calibration | 断开电机后测量占空比和输出电压 |
