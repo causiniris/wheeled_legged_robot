@@ -15,12 +15,9 @@ BalanceOutput BalanceController::update(const BalanceInput& input) {
   constexpr float radius_m = 0.0425f;
   const float speed = radius_m * (input.wheel_speed_rad_s + rate);
   float speed_error = speed;
-#ifdef ROBOT_WIFI_REMOTE
-  // Only a held direction supplies a reference. Keep the neutral calculation
-  // identical to the wired regulator, including the measured wheel feedback.
+  // Timed serial moves and Wi-Fi commands use signed wheel rad/s.
   if (input.speed_reference_rad_s != 0.0f)
     speed_error -= radius_m * input.speed_reference_rad_s;
-#endif
   const float voltage = 9.997018f * speed_error + 72.999945f * theta + 7.935527f * rate;
   output_.voltage_v = control_math::clamp(voltage, -MOTOR_VOLTAGE_LIMIT, MOTOR_VOLTAGE_LIMIT);
 #else

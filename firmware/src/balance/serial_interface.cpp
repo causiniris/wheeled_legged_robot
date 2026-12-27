@@ -156,17 +156,38 @@ void BalanceNode::process_serial() {
       continue;
     }
 #endif
+#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+    const bool left = c == 'A' || c == 'a';
+    const bool right = c == 'D' || c == 'd';
+    if (left || right || c == 'W' || c == 'w' || c == 'S' || c == 's') {
+      const uint32_t now = millis();
+      // Monitor sends key repeats but no key-up event. Never extend a move.
+      const bool repeat = move_key_seen_ && uint32_t(now - last_move_key_ms_) < 300;
+      move_key_seen_ = true;
+      last_move_key_ms_ = now;
+      if (armed_ && !fault_latched_ && !repeat && remote_speed_ == 0.0f && remote_turn_ == 0.0f) {
+        move_started_ms_ = now;
+        if (left || right) remote_turn_ = left ? -1.0f : 1.0f;
+        else remote_speed_ = (c == 'W' || c == 'w') ? 5.0f : -5.0f;
+      }
+      continue;
+    }
+#endif
     if (driving()) continue;
     if (c == 'Q' && autotune_guard_) {
       autotune_guard_ = false;
       Serial.println("AUTOTUNE GUARD OFF");
       return;
     }
+#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+    if (c == 'P' || c == 'p') {
+#else
     if (c == 'A' || c == 'a') {
+#endif
       if (!estimator_.ready() && motors_ready_ && !fault_latched_) {
-        Serial.println("A: retrying IMU calibration; keep chassis still.");
+        Serial.println("Retrying IMU calibration; keep chassis still.");
         if (!calibrate_imu()) {
-          Serial.println("Cannot start: IMU calibration failed; motors remain disabled. Send A to retry.");
+          Serial.println("Cannot start: IMU calibration failed; motors remain disabled. Send C to retry.");
           return;
         }
       }

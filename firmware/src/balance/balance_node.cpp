@@ -128,8 +128,15 @@ void BalanceNode::setup() {
                 static_cast<unsigned long>(LEFT_I2C_HZ / 1000),
                 static_cast<unsigned long>(RIGHT_I2C_HZ / 1000));
   Serial.println("Commands: L/R=voltage test, B/b=left speed +/-, N/n=right speed +/-, M=motor settings");
+#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+  Serial.println("P=balance, A=left, D=right (1 s), X=stop, C=calibrate");
+#else
   Serial.println("A=balance, X=stop, C=calibrate, +/-=trim");
+#endif
 #ifdef ROBOT_LQR
+#ifndef ROBOT_WIFI_REMOTE
+  Serial.println("While balancing: W forward / S reverse, 5 rad/s for 1 s; X disables motors");
+#endif
   Serial.println("LQR: = or + / - adjust 0.1 deg, J/K -/+0.01 deg while balancing; V=settings");
 #else
   Serial.println("Disarmed tuning: 1/0=Kp +/-0.5, 5/4=Ki +/-0.1, 3/2=Kd +/-0.02, V=show balance settings, ?=settings");
@@ -172,17 +179,27 @@ void BalanceNode::setup() {
   motors_ready_ = true;
   stop_motors("startup");
   if (!calibrate_imu()) {
-    Serial.println("IMU calibration failed; motors remain disabled. Send C or A to retry.");
+    Serial.println("IMU calibration failed; motors remain disabled. Send C to retry.");
     return;
   }
   last_telemetry_ms_ = millis();
   print_settings();
   print_motor_settings();
   last_control_us_ = micros();
-  Serial.println("Ready but disarmed. Verify pitch and L/R direction before A.");
+  Serial.println("Ready but disarmed. Verify pitch and L/R direction before starting.");
 }
 
+#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+void BalanceNode::expire_move() {
+  if ((remote_speed_ != 0.0f || remote_turn_ != 0.0f) && uint32_t(millis() - move_started_ms_) >= 1000)
+    remote_speed_ = remote_turn_ = 0.0f;  // Keep the balance loop and motor enables active.
+}
+#endif
+
 void BalanceNode::spin_once() {
+#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+  expire_move();
+#endif
   process_remote();
   if (!motors_ready_ || !estimator_.ready() || fault_latched_) {
     process_serial();
@@ -241,7 +258,7 @@ bool BalanceNode::recalibrate() {
   stop_motors("recalibration");
   const bool ok = calibrate_imu(true);
   if (ok) Serial.println("IMU calibrated. Ready but disarmed.");
-  else Serial.println("IMU calibration failed; motors remain disabled. Send C or A to retry.");
+  else Serial.println("IMU calibration failed; motors remain disabled. Send C to retry.");
   return ok;
 }
 
@@ -285,7 +302,7 @@ bool BalanceNode::pitch_change_exceeded(uint32_t time_us) {
 void BalanceNode::update_control(float dt_s) {
 #ifdef ROBOT_LQR
   if (fabsf(control_math::wrapDeg(estimator_.pitch_deg() - trim_deg_)) >= 20.0f) {
-    stop_motors("tilt limit; hold upright and press A to restart");
+    stop_motors("tilt limit; hold upright before restarting");
     return;
   }
 #endif

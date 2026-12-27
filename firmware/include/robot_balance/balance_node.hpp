@@ -26,6 +26,12 @@ class BalanceNode {
   void adjust_trim(char key);
   void process_serial();
   void process_remote();
+#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+  uint32_t move_started_ms_ = 0;
+  uint32_t last_move_key_ms_ = 0;
+  bool move_key_seen_ = false;
+  void expire_move();
+#endif
   float remote_speed_ = 0.0f;
   float remote_turn_ = 0.0f;
   bool remote_owned_ = false;

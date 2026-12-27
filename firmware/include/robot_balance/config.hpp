@@ -38,9 +38,13 @@ static_assert(RIGHT_MOTOR_SIGN * RIGHT_MOTOR_SIGN == 1.0f, "Right sign must be +
 // Angle gains use radians. The wheel-speed PI gives a lean correction in degrees.
 constexpr float MAX_ANGLE_KP = 100.0f;
 #ifdef ROBOT_LQR
-// Gravity-referenced MPU6050 pitch. Recorded zero -1.72 deg + trim -0.40 deg.
+// Gravity-referenced MPU6050 pitch.
 constexpr float IMU_BOOT_ZERO_DEG = 0.0f;
+#ifdef ROBOT_WIFI_REMOTE
 constexpr float INITIAL_TRIM_DEG = -2.12f;
+#else
+constexpr float INITIAL_TRIM_DEG = -0.12f;
+#endif
 #else
 constexpr float IMU_BOOT_ZERO_DEG = -2.59f;
 constexpr float INITIAL_TRIM_DEG = -0.80f; // Relative to the calibrated IMU zero.
