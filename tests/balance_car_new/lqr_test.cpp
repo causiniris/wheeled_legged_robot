@@ -44,7 +44,7 @@ struct BalanceNodeFixture {
       assert(std::abs(node.controller_.output().voltage_v + .424873f*ref) < 1e-5f);
       delay(500);
       command(key);
-      delay(499);
+      delay(1499);
       node.expire_move();
       assert(node.remote_speed_ == ref);
       delay(1);

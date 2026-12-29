@@ -17,24 +17,34 @@ static const char REMOTE_PAGE[] PROGMEM = R"PAGE(<!doctype html><html lang="zh-C
   <button id="plus" disabled>+0.1°</button>
 </div>
 <button id="arm" disabled>启动平衡</button><button id="cal" disabled>置零 CAL</button><button id="stop">急停（关闭电机）</button>
-<p>按住前进或后退时的目标轮速 <output id="value">1.0</output> rad/s</p><input id="speed" type="range" min="0" max="3" step="0.1" value="1">
+<div id="slider" hidden><p>按住前进或后退时的目标轮速 <output id="value">1.0</output> rad/s</p><input id="speed" type="range" min="0" max="3" step="0.1" value="1">
+</div>
+<p id="hint" hidden style="text-align:center">P 启动 · WASD 移动 · X 急停 · C 校准<br>＋/− 粗调 · J/K 精调<br>前后 5 rad/s · 2 秒 ｜ 转向 1 V · 1 秒</p>
 <div class="pad"><button data-v="1" data-t="0">前进 ↑</button><br><button data-v="0" data-t="-1">左转 ←</button><button data-v="0" data-t="1">右转 →</button><br><button data-v="-1" data-t="0">后退 ↓</button></div>
-<p>高度调节（预留，尚未接入舵机）</p><input type="range" disabled><small>停车后可置零，置零将恢复默认 Trim。松开方向键后目标轮速归零。网页控制时切至后台或心跳中断超过 500 ms 会停机，车身可能倒下。首次试车请使用支撑。</small>
+<small>请保持页面在前台。急停或心跳中断超过 500 ms 将关闭电机，车身可能倒下。</small>
 <script>
 const byId=id=>document.getElementById(id);
 const state=byId('state'),speed=byId('speed'),cal=byId('cal'),arm=byId('arm');
 const pad=document.querySelectorAll('[data-v]');
+let timed=false,pending=null,until=0;
 let held=null,busy=false,enabled=false,action=null,requested=false;
 const release=()=>{held=null;};
 function controls(on){
   enabled=on;
-  if(!on)release();
-  for(const b of pad)b.disabled=!on;
+  if(!on){release();pending=null;}
+  for(const b of pad)b.disabled=!on||(timed&&performance.now()<until);
 }
 controls(false);
 speed.oninput=()=>byId('value').value=Number(speed.value).toFixed(1);
 for(const b of pad){
+  b.onclick=()=>{
+    if(!timed||!enabled||pending||performance.now()<until)return;
+    pending=+b.dataset.v>0?'F':+b.dataset.v<0?'B':+b.dataset.t<0?'L':'R';
+    until=performance.now()+((pending==='F'||pending==='B')?2000:1000);
+    controls(true);
+  };
   b.onpointerdown=e=>{
+    if(timed)return;
     if(!enabled||held||!e.isPrimary||e.button!==0)return;
     b.setPointerCapture(e.pointerId);
     held={id:e.pointerId,v:+b.dataset.v,t:+b.dataset.t};
@@ -68,6 +78,16 @@ function leave(){
   trimControls(false);
   if(requested)queue('X');
 }
+window.addEventListener('keydown',e=>{
+  if(!timed||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||document.hidden)return;
+  const k=e.key.toLowerCase();
+  const id={p:'arm',x:'stop',c:'cal',j:'fineMinus',k:'finePlus','-':'minus','=':'plus','+':'plus'}[k];
+  const key={w:'1,0',s:'-1,0',a:'0,-1',d:'0,1'}[k];
+  const button=id?byId(id):Array.from(pad).find(b=>b.dataset.v+','+b.dataset.t===key);
+  if(!button)return;
+  e.preventDefault();
+  if(!e.repeat&&!button.disabled)button.click();
+});
 window.onblur=leave;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)leave();});
 async function request(url,options={}){
@@ -79,6 +99,9 @@ async function request(url,options={}){
   }finally{clearTimeout(timer);}
 }
 function show(s){
+  timed=s.mode==='LQR';
+  byId('slider').hidden=timed;
+  byId('hint').hidden=!timed;
   cal.textContent=s.mode==='LQR'?'校准并恢复 −2.12°':'置零 CAL';
   byId('mode').textContent='Wi-Fi · '+s.mode;
   const ok=s.valid&&s.ready&&!s.fault&&s.cal!==1;
@@ -105,7 +128,11 @@ setInterval(async()=>{
     let cmd=action;
     action=null;
     if(!cmd&&enabled){
-      cmd=held?'D '+(held.v*Number(speed.value))+' '+(held.t*0.3):'H';
+      if(timed){
+        cmd=pending||'H';
+        if(pending)until=performance.now()+((pending==='F'||pending==='B')?2000:1000);
+        pending=null;
+      }else cmd=held?'D '+(held.v*Number(speed.value))+' '+(held.t*0.3):'H';
     }
     const send=body=>request('/command',{method:'POST',headers:{'Content-Type':'text/plain'},body});
     // Trim never replaces a heartbeat or a stop.

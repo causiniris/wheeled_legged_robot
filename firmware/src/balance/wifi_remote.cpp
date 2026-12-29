@@ -13,6 +13,10 @@ QueueHandle_t latest = nullptr;
 std::atomic<bool> remote_state{false};
 #ifdef ROBOT_LQR
 constexpr const char* mode = "LQR";
+// Control task only. A heartbeat refreshes the link, never the move deadline.
+Command motion{};
+bool moving = false;
+unsigned long last_packet = 0;
 #else
 constexpr const char* mode = "PID";
 #endif
@@ -49,6 +53,13 @@ void serve(void*) {
     }
     if (body == "H") c.kind = 'H';  // Neutral heartbeat, no direction payload.
 #ifdef ROBOT_LQR
+    else if (body == "F" || body == "B" || body == "L" || body == "R") {
+      c.kind = 'M';
+      if (body == "F") c.speed = 5.0f;
+      if (body == "B") c.speed = -5.0f;
+      if (body == "L") c.turn = -1.0f;
+      if (body == "R") c.turn = 1.0f;
+    }
     else if (body == "+" || body == "-" || body == "J" || body == "K") c.kind = body.c_str()[0];
 #endif
     else if (body == "C") c.kind = 'C';
@@ -61,7 +72,7 @@ void serve(void*) {
       }
       c.kind = 'D';
     }
-    const bool driving_command = c.kind == 'D' || c.kind == 'H';
+    const bool driving_command = c.kind == 'D' || c.kind == 'H' || c.kind == 'M';
     if ((driving_command && !remote_state) || ((c.kind == 'A' || c.kind == 'C') && armed_state) ||
         stopped || xQueueSend(commands, &c, 0) != pdTRUE) {
       server.send(409, "text/plain", "retry"); return;
@@ -88,13 +99,43 @@ void begin() {
 bool receive(Command& c) {
   if (!commands) return false;
   if (stopped.exchange(false)) {
+#ifdef ROBOT_LQR
+    moving = false;
+#endif
     xQueueReset(commands); c = {'X', 0, 0, millis()}; return true;
   }
-  if (xQueueReceive(commands, &c, 0) != pdTRUE) return false;
-  return millis() - c.time_ms <= COMMAND_TTL_MS;
+#ifdef ROBOT_LQR
+  const unsigned long now = millis();
+  if (moving && (now - motion.time_ms >= (motion.speed != 0.0f ? 2000u : 1000u) || now - last_packet > COMMAND_TTL_MS)) {
+    moving = false;
+    c = {'H', 0, 0, last_packet}; // Return to balance without extending link timeout.
+    return true;
+  }
+#endif
+  if (xQueueReceive(commands, &c, 0) != pdTRUE || millis() - c.time_ms > COMMAND_TTL_MS) return false;
+#ifdef ROBOT_LQR
+  if (c.kind == 'M') {
+    if (!remote_state || moving) return false;
+    motion = c;
+    motion.time_ms = millis();
+    moving = true;
+    c.kind = 'D';
+  } else if (c.kind == 'H' && moving) {
+    c.kind = 'D';
+    c.speed = motion.speed;
+    c.turn = motion.turn;
+  } else if (c.kind == 'D' && moving) {
+    return false;
+  }
+  if (c.kind == 'D' || c.kind == 'H') last_packet = c.time_ms;
+#endif
+  return true;
 }
 void status(bool armed, bool fault, bool ready, bool remote) {
   if (armed) cal_state = 0;
+#ifdef ROBOT_LQR
+  if (!remote || !armed || fault) moving = false;
+#endif
   remote_state = remote;
   armed_state = armed;
   fault_state = fault;

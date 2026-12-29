@@ -1,3 +1,6 @@
+#ifdef ROBOT_LEG_PWM
+#include "../lqr_legs/legs.hpp"
+#endif
 #include "robot_balance/balance_node.hpp"
 
 #include <math.h>
@@ -24,6 +27,9 @@ using namespace config;
 
 bool BalanceNode::driving() const { return armed_ || test_wheel_ != 0; }
 void BalanceNode::stop_motors(const char* reason) {
+#ifdef ROBOT_LEG_PWM
+  legs::hold();
+#endif
   const bool wasDriving = driving();
   disable_drive_enables(); // Cut power-stage enable before any library or serial call.
   if (left_linked_) {
@@ -112,8 +118,8 @@ void BalanceNode::setup() {
   left_motor_.PID_velocity.I = LEFT_MOTOR_SPEED_KI;
   right_motor_.PID_velocity.P = RIGHT_MOTOR_SPEED_KP;
   right_motor_.PID_velocity.I = RIGHT_MOTOR_SPEED_KI;
-  // EN is active HIGH on SimpleFOC Mini. GPIO12 is a boot strap pin inherited
-  // from the homework: external circuitry must not force it HIGH at ESP32 reset.
+  // EN is active HIGH on SimpleFOC Mini. On builds using GPIO12 as EN,
+  // external circuitry must not force it HIGH at ESP32 reset.
   digitalWrite(LEFT_EN, LOW); digitalWrite(RIGHT_EN, LOW);
   pinMode(LEFT_EN, OUTPUT); pinMode(RIGHT_EN, OUTPUT); disable_drive_enables();
   Serial.setTxBufferSize(512);
@@ -121,22 +127,20 @@ void BalanceNode::setup() {
   wifi_remote::begin();
   delay(500);
   Serial.println("V1_06_TwoWheel_Balance_Car_new / ESP32 / SimpleFOC 2.3.3 / encoder diagnostics v2");
-  Serial.printf("Left PWM 32/33/25 EN12 I2C21/22; Right PWM14/27/26 EN13 I2C%d/%d\n",
-                RIGHT_I2C_SDA, RIGHT_I2C_SCL);
+  Serial.printf("Left PWM 32/33/25 EN%d I2C21/22; Right PWM14/27/26 EN13 I2C%d/%d\n",
+                LEFT_EN, RIGHT_I2C_SDA, RIGHT_I2C_SCL);
   Serial.println("MPU6050 shares LEFT hardware I2C SDA21/SCL22, AD0=GND");
   Serial.printf("I2C clock: LEFT %lu kHz, RIGHT %lu kHz\n",
                 static_cast<unsigned long>(LEFT_I2C_HZ / 1000),
                 static_cast<unsigned long>(RIGHT_I2C_HZ / 1000));
   Serial.println("Commands: L/R=voltage test, B/b=left speed +/-, N/n=right speed +/-, M=motor settings");
-#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+#ifdef ROBOT_LQR
   Serial.println("P=balance, A=left, D=right (1 s), X=stop, C=calibrate");
 #else
   Serial.println("A=balance, X=stop, C=calibrate, +/-=trim");
 #endif
 #ifdef ROBOT_LQR
-#ifndef ROBOT_WIFI_REMOTE
-  Serial.println("While balancing: W forward / S reverse, 5 rad/s for 1 s; X disables motors");
-#endif
+  Serial.println("While balancing: W forward / S reverse, 5 rad/s for 2 s; X disables motors");
   Serial.println("LQR: = or + / - adjust 0.1 deg, J/K -/+0.01 deg while balancing; V=settings");
 #else
   Serial.println("Disarmed tuning: 1/0=Kp +/-0.5, 5/4=Ki +/-0.1, 3/2=Kd +/-0.02, V=show balance settings, ?=settings");
@@ -189,16 +193,19 @@ void BalanceNode::setup() {
   Serial.println("Ready but disarmed. Verify pitch and L/R direction before starting.");
 }
 
-#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+#ifdef ROBOT_LQR
 void BalanceNode::expire_move() {
-  if ((remote_speed_ != 0.0f || remote_turn_ != 0.0f) && uint32_t(millis() - move_started_ms_) >= 1000)
+  if ((remote_speed_ != 0.0f || remote_turn_ != 0.0f) && uint32_t(millis() - move_started_ms_) >= (remote_speed_ != 0.0f ? 2000u : 1000u))
     remote_speed_ = remote_turn_ = 0.0f;  // Keep the balance loop and motor enables active.
 }
 #endif
 
 void BalanceNode::spin_once() {
-#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
-  expire_move();
+#ifdef ROBOT_LEG_PWM
+  legs::tick();
+#endif
+#ifdef ROBOT_LQR
+  if (!remote_owned_) expire_move();
 #endif
   process_remote();
   if (!motors_ready_ || !estimator_.ready() || fault_latched_) {

@@ -114,9 +114,25 @@ struct BalanceNodeFixture {
       node.process_remote();
       assert(!node.driving() && !hostPins[config::LEFT_EN] && !hostPins[config::RIGHT_EN]);
       post("C");
+#ifdef ROBOT_LQR
+      Serial.input.push_back('P');
+#else
       Serial.input.push_back('A');
+#endif
       node.process_serial();
       assert(node.armed_ && !node.remote_owned_);
+#ifdef ROBOT_LQR
+      for (char key : {'w','s','a','d'}) {
+        Serial.input.push_back(key);
+        node.process_serial();
+        const bool travel = key=='w'||key=='s';
+        assert(node.remote_speed_ == (travel ? (key=='w'?5:-5) : 0));
+        assert(node.remote_turn_ == (travel ? 0 : (key=='a'?-1:1)));
+        delay(travel?2000:1000);
+        node.expire_move();
+        assert(node.armed_ && !node.remote_speed_ && !node.remote_turn_);
+      }
+#endif
       post("D 1 0", 409);
       delay(501);
       node.process_remote();

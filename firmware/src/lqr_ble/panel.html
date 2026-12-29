@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LQR 蓝牙控制台</title>
+<style>
+body{margin:7vh auto;width:min(92%,520px);background:#10191e;color:#edf9fa;font:16px system-ui}
+small{color:#69dfc5;letter-spacing:3px}h1{margin:6px 0 24px}
+section{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:14px 0}
+button{font:600 16px system-ui;padding:18px 4px;border:1px solid #50636d;background:#20323b;color:inherit;border-radius:12px;cursor:pointer}
+button:disabled{opacity:.4}button:active{background:#376b72}
+#connect{width:100%;background:#64e5c1;color:#10242a}
+[data-k=X]{background:#a72e40}
+p{color:#adbdc6;font-size:14px}output{display:block;margin:18px 0;color:#8ef9de}
+</style>
+<small>BLE / LQR</small><h1>轮腿平衡车</h1>
+<button id="connect">连接 balance_car</button>
+<output id="state" aria-live="polite">未连接</output>
+<section id="keys"></section>
+<p>前后 5 rad/s · 2 秒　左右 1 V · 1 秒</p>
+<p>扶稳后按 P。空格取消移动，X 关闭电机。按键状态仅表示发送结果。</p>
+<script>
+const keys = {P:'启动平衡',X:'关闭电机',W:'↑ 前进',S:'↓ 后退',A:'← 左转',D:'→ 右转','-':'−0.1°','+':'+0.1°',J:'−0.01°',K:'+0.01°','!':'停止移动，保持平衡'}
+const panel=document.querySelector('#keys'), statusLine=document.querySelector('#state'), connect=document.querySelector('#connect')
+let device,rx,busy=false,priority=''
+function ready(ch){
+  rx=ch
+  for(const b of panel.children)b.disabled=!rx
+  connect.textContent=rx?'断开蓝牙':'连接 balance_car'
+  statusLine.textContent=rx?'balance_car 已连接 · 等待指令':'未连接'
+}
+async function send(k){
+  if(!rx)return
+  if(busy){
+    if(k==='X'||(k==='!'&&priority!=='X'))priority=k
+    return
+  }
+  busy=true
+  try{
+    await rx.writeValueWithResponse(new TextEncoder().encode(k))
+    if(rx)statusLine.textContent='已发送 · '+keys[k]
+  }catch(e){statusLine.textContent='发送失败 · '+e.message}
+  finally{busy=false;const next=priority;priority='';if(next)send(next)}
+}
+for(const [k,label] of Object.entries(keys)){
+  const b=document.createElement('button')
+  b.dataset.k=k
+  b.textContent=(k==='!'?'空格':k)+'　'+label
+  if(k==='!')b.style.gridColumn='1/-1'
+  b.onclick=()=>send(k)
+  panel.append(b)
+}
+ready(null)
+connect.onclick=async()=>{
+  if(rx){device.gatt.disconnect();ready(null);return}
+  connect.disabled=true
+  try{
+    if(!navigator.bluetooth)throw Error('请使用支持蓝牙的 Chrome 或 Edge 打开本地地址')
+    device=await navigator.bluetooth.requestDevice({filters:[{name:'balance_car'}],optionalServices:['6e400001-b5a3-f393-e0a9-e50e24dcca9e']})
+    device.addEventListener('gattserverdisconnected',e=>{if(e.target===device)ready(null)},{once:true})
+    const server=await device.gatt.connect()
+    const uart=await server.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e')
+    ready(await uart.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e'))
+  }catch(e){device?.gatt.disconnect();ready(null);statusLine.textContent=e.message}
+  finally{connect.disabled=false}
+}
+window.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
+  const k=e.key===' '?'!':e.key==='='?'+':e.key.toUpperCase()
+  if(!Object.hasOwn(keys,k))return
+  e.preventDefault()
+  if(!e.repeat)send(k)
+})
+window.addEventListener('blur',()=>send('!'))
+</script></html>

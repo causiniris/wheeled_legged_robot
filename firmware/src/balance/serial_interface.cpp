@@ -1,3 +1,9 @@
+#ifdef ROBOT_LEG_PWM
+#include "../lqr_legs/legs.hpp"
+#endif
+#ifdef ROBOT_BLE_REMOTE
+#include "../lqr_ble/remote.hpp"
+#endif
 #include "robot_balance/balance_node.hpp"
 
 #include <math.h>
@@ -109,8 +115,20 @@ void BalanceNode::adjust_trim(char key) {
 
 void BalanceNode::process_serial() {
   // Bound serial work; no readString()/parseFloat() or unbounded serial draining.
+#ifdef ROBOT_BLE_REMOTE
+  char wireless = ble_remote::take();
+  if (wireless == '!') {
+    remote_speed_ = remote_turn_ = 0.0f;
+    wireless = 0;
+  }
+  if (wireless != 'X' && (receiving_wheel_pi_ || Serial.available())) wireless = 0;
+  for (int n = 0; n < 16 && (wireless || Serial.available()); ++n) {
+    const char c = wireless ? wireless : Serial.read();
+    wireless = 0;
+#else
   for (int n = 0; n < 16 && Serial.available() > 0; ++n) {
     const char c = Serial.read();
+#endif
     if (c == 'X' || c == 'x') {
       discard_wheel_pi_ = true;
       stop_motors("serial X");
@@ -134,6 +152,9 @@ void BalanceNode::process_serial() {
       if (!discard_wheel_pi_) wheel_pi_command_[wheel_pi_command_length_++] = c;
       continue;
     }
+#ifdef ROBOT_LEG_PWM
+    if (legs::command(c, armed_, fault_latched_ || !motors_ready_ || !estimator_.ready() || test_wheel_ || autotune_guard_)) continue;
+#endif
     if (c == 'H') {
 #ifdef ROBOT_LQR
       if (!driving()) Serial.println("PID autotune unavailable in LQR mode.");
@@ -156,7 +177,7 @@ void BalanceNode::process_serial() {
       continue;
     }
 #endif
-#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+#ifdef ROBOT_LQR
     const bool left = c == 'A' || c == 'a';
     const bool right = c == 'D' || c == 'd';
     if (left || right || c == 'W' || c == 'w' || c == 'S' || c == 's') {
@@ -165,7 +186,7 @@ void BalanceNode::process_serial() {
       const bool repeat = move_key_seen_ && uint32_t(now - last_move_key_ms_) < 300;
       move_key_seen_ = true;
       last_move_key_ms_ = now;
-      if (armed_ && !fault_latched_ && !repeat && remote_speed_ == 0.0f && remote_turn_ == 0.0f) {
+      if (armed_ && !remote_owned_ && !fault_latched_ && !repeat && remote_speed_ == 0.0f && remote_turn_ == 0.0f) {
         move_started_ms_ = now;
         if (left || right) remote_turn_ = left ? -1.0f : 1.0f;
         else remote_speed_ = (c == 'W' || c == 'w') ? 5.0f : -5.0f;
@@ -179,7 +200,7 @@ void BalanceNode::process_serial() {
       Serial.println("AUTOTUNE GUARD OFF");
       return;
     }
-#if defined(ROBOT_LQR) && !defined(ROBOT_WIFI_REMOTE)
+#ifdef ROBOT_LQR
     if (c == 'P' || c == 'p') {
 #else
     if (c == 'A' || c == 'a') {
